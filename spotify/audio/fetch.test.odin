@@ -2,6 +2,7 @@ package audio
 
 import http "../http"
 import "core:fmt"
+import "core:mem"
 import "core:os"
 import "core:strconv"
 import "core:strings"
@@ -11,9 +12,10 @@ import "core:testing"
 // A fake CDN that serves byte ranges of a deterministic file and records them.
 @(private = "file")
 fake_cdn: struct {
-	mutex:    sync.Mutex,
-	total:    int,
-	requests: [dynamic]string,
+	mutex:     sync.Mutex,
+	allocator: mem.Allocator,
+	total:     int,
+	requests:  [dynamic]string,
 }
 
 @(private = "file")
@@ -27,7 +29,7 @@ fake_get :: proc(
 	ok: bool,
 ) {
 	sync.mutex_guard(&fake_cdn.mutex)
-	append(&fake_cdn.requests, strings.clone(options.range))
+	append(&fake_cdn.requests, strings.clone(options.range, fake_cdn.allocator))
 	first, _, last := strings.partition(options.range, "-")
 	start, _ := strconv.parse_int(first)
 	end, _ := strconv.parse_int(last)
@@ -44,6 +46,8 @@ fetch_downloads_from_the_play_position_and_wraps :: proc(t: ^testing.T) {
 	dir, err := os.make_directory_temp("", "spoti-fetch-*", context.allocator)
 	if !testing.expect(t, err == nil) {return}
 	defer {_ = os.remove_all(dir); delete(dir)}
+	fake_cdn.allocator = context.allocator
+	fake_cdn.requests = make([dynamic]string, fake_cdn.allocator)
 	defer {
 		for request in fake_cdn.requests {delete(request)}
 		delete(fake_cdn.requests)
@@ -96,9 +100,10 @@ fetch_downloads_from_the_play_position_and_wraps :: proc(t: ^testing.T) {
 // A second fake CDN, so the parallel tests never share request logs.
 @(private = "file")
 wait_cdn: struct {
-	mutex:    sync.Mutex,
-	total:    int,
-	requests: [dynamic]string,
+	mutex:     sync.Mutex,
+	allocator: mem.Allocator,
+	total:     int,
+	requests:  [dynamic]string,
 }
 
 @(private = "file")
@@ -112,7 +117,7 @@ wait_get :: proc(
 	ok: bool,
 ) {
 	sync.mutex_guard(&wait_cdn.mutex)
-	append(&wait_cdn.requests, strings.clone(options.range))
+	append(&wait_cdn.requests, strings.clone(options.range, wait_cdn.allocator))
 	first, _, last := strings.partition(options.range, "-")
 	start, _ := strconv.parse_int(first)
 	end, _ := strconv.parse_int(last)
@@ -129,6 +134,8 @@ decoder_waits_for_a_block_in_flight :: proc(t: ^testing.T) {
 	dir, err := os.make_directory_temp("", "spoti-fetch-wait-*", context.allocator)
 	if !testing.expect(t, err == nil) {return}
 	defer {_ = os.remove_all(dir); delete(dir)}
+	wait_cdn.allocator = context.allocator
+	wait_cdn.requests = make([dynamic]string, wait_cdn.allocator)
 	defer {
 		for request in wait_cdn.requests {delete(request)}
 		delete(wait_cdn.requests)
