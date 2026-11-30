@@ -14,7 +14,8 @@ debug_flags := "-define:SPOTI_DEBUG=true"
 platform_flags := if os() == "windows" { "-linker:msvc -resource:build/app.res" } else { "" }
 project_packages := "main,ap,artwork,audio,connect,credential,diagnostic,http,library,mpris,oauth,player,session,shannon,track,ui,native_text"
 
-default: run
+default:
+	@just --list
 
 _prepare:
 	{{if os() == "windows" { "sh scripts/prepare-windows.sh && " } else { "" }}}sh scripts/build-mpris.sh && sh scripts/build-text.sh
@@ -27,12 +28,15 @@ build: _prepare
 release: _prepare
 	odin build . -out:{{binary}} -o:speed {{curl_flags}} {{platform_flags}}
 
-run *args: _prepare
+dev *args: _prepare
 	odin run . {{curl_flags}} {{platform_flags}} {{debug_flags}} -- {{args}}
 
-# Format every Odin file in the project, including vendored bindings.
+alias run := dev
+
+# Format Odin and shell source files.
 fmt:
 	odinfmt . -w
+	shfmt -w scripts packaging
 
 check: _prepare
 	odin check . {{vet_flags}} -vet-packages={{project_packages}}
@@ -54,7 +58,7 @@ test: _prepare
 		if [ "$package" = . ] || [ "$package" = ui ]; then threads="-define:ODIN_TEST_THREADS=1"; fi
 		# Binaries stay in build/ so asset lookup finds ../assets.
 		out=build/test-$(name "$package")
-		odin test "$package" $threads -out:"$out" {{curl_flags}} > "$out.log" 2>&1 &
+		odin test "$package" $threads -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$out" {{curl_flags}} > "$out.log" 2>&1 &
 		pids+=("$!")
 	done
 	status=0
