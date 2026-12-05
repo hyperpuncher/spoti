@@ -24,7 +24,7 @@ import "core:time"
 Client :: struct {
 	worker:    ^thread.Thread,
 	wake:      proc "c" (_: rawptr),
-	wake_pipe: Wake_Pipe,
+	waiter:    http.Waiter,
 	cancel:    bool,
 	ready:     bool, // atomic; registration succeeded
 	pending:   bool, // atomic; wake the UI to drain events
@@ -64,7 +64,7 @@ start :: proc(client: ^Client, device_id: string, wake: proc "c" (_: rawptr) = n
 	if allocation != nil {return false}
 	client.states, allocation = chan.create_buffered(chan.Chan(Snapshot), 2, context.allocator)
 	if allocation != nil {return false}
-	wake_open(&client.wake_pipe)
+	client.waiter = http.waiter_open()
 	client.worker = thread.create_and_start_with_data(client, run)
 	return client.worker != nil
 }
@@ -72,12 +72,12 @@ start :: proc(client: ^Client, device_id: string, wake: proc "c" (_: rawptr) = n
 stop :: proc(client: ^Client) {
 	if client.device_id == "" {return}
 	sync.atomic_store(&client.cancel, true)
-	wake_signal(&client.wake_pipe)
+	http.waiter_wake(&client.waiter)
 	chan.close(client.events)
 	chan.close(client.replies)
 	chan.close(client.states)
 	if client.worker != nil {thread.destroy(client.worker)}
-	wake_close(&client.wake_pipe)
+	http.waiter_close(&client.waiter)
 	for event in chan.try_recv(client.events) {free_event(event)}
 	for reply in chan.try_recv(client.replies) {delete(reply.key)}
 	for state in chan.try_recv(client.states) {
@@ -109,7 +109,7 @@ publish :: proc(client: ^Client, snapshot: Snapshot) -> bool {
 	owned.tracks = make([dynamic]string, 0, len(snapshot.tracks))
 	for uri in snapshot.tracks {append(&owned.tracks, strings.clone(uri))}
 	if !chan.try_send(client.states, owned) {free_snapshot(&owned); return false}
-	wake_signal(&client.wake_pipe)
+	http.waiter_wake(&client.waiter)
 	return true
 }
 
@@ -120,7 +120,7 @@ acknowledge :: proc(client: ^Client, event: Event, accepted: bool) {
 	if !chan.try_send(
 		client.replies,
 		reply,
-	) {delete(reply.key)} else {wake_signal(&client.wake_pipe)}
+	) {delete(reply.key)} else {http.waiter_wake(&client.waiter)}
 }
 
 Envelope :: struct {
@@ -400,8 +400,7 @@ run_connection :: proc(client: ^Client, tokens: oauth.Tokens, snapshot: ^Snapsho
 		if !ready {
 			next := (waiting_for_pong ? 3 * time.Second : 30 * time.Second) - time.since(ping_at)
 			wait_ms := i32(clamp(next / time.Millisecond, 1, 30_000))
-			sock, _ := http.ws_socket(&socket)
-			wake_wait(&client.wake_pipe, sock, wait_ms)
+			http.waiter_wait(&client.waiter, &socket, wait_ms)
 		}
 	}
 }
@@ -422,6 +421,6 @@ run :: proc(pointer: rawptr) {
 			oauth.wipe_tokens(&tokens)
 		}
 		if sync.atomic_load(&client.cancel) {return}
-		wake_wait(&client.wake_pipe, -1, 10_000)
+		http.waiter_wait(&client.waiter, nil, 10_000)
 	}
 }

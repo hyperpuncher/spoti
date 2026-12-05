@@ -3,6 +3,7 @@ package http
 import c "core:c/libc"
 import "core:sync"
 import "core:testing"
+import "core:thread"
 import "core:time"
 import curl "vendor:curl"
 
@@ -107,4 +108,33 @@ response_buffer_rejects_overflow_and_excess_data :: proc(t: ^testing.T) {
 	testing.expect_value(t, write_response(raw_data(input), 1, 1, &buffer), 0)
 	testing.expect_value(t, len(buffer.bytes), 8)
 	testing.expect_value(t, buffer.bytes[7], u8(8))
+}
+
+@(test)
+waiter_wakes_and_respects_timeout :: proc(t: ^testing.T) {
+	waiter := waiter_open()
+	if !testing.expect(t, waiter.multi != nil) {return}
+	defer waiter_close(&waiter)
+
+	// A wake before waiting must not be lost.
+	waiter_wake(&waiter)
+	started := time.now()
+	waiter_wait(&waiter, nil, 5_000)
+	testing.expect(t, time.since(started) < time.Second)
+
+	// A cross-thread wake interrupts a sleeping wait promptly.
+	waker := thread.create_and_start_with_data(&waiter, proc(data: rawptr) {
+		time.sleep(20 * time.Millisecond)
+		waiter_wake((^Waiter)(data))
+	})
+	started = time.now()
+	waiter_wait(&waiter, nil, 5_000)
+	elapsed := time.since(started)
+	thread.destroy(waker)
+	testing.expect(t, elapsed < time.Second)
+
+	// Without a wake or socket, the full timeout elapses.
+	started = time.now()
+	waiter_wait(&waiter, nil, 30)
+	testing.expect(t, time.since(started) >= 20 * time.Millisecond)
 }

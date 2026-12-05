@@ -2,7 +2,7 @@
 // handles protocol ping replies. Addresses can carry tokens: never log them.
 package http
 
-import c "core:c/libc"
+import "core:c"
 import "core:crypto"
 import "core:strings"
 import "core:sync"
@@ -47,14 +47,50 @@ ws_close :: proc(socket: ^WebSocket) {
 	socket^ = {}
 }
 
-// Underlying OS socket fd for poll(2) waiting between WebSocket reads.
-ws_socket :: proc(socket: ^WebSocket) -> (fd: i64, ok: bool) {
-	if socket.handle == nil {return -1, false}
-	sock: curl.socket_t = curl.SOCKET_BAD
-	if curl.easy_getinfo(socket.handle, .ACTIVESOCKET, &sock) != .E_OK || sock == curl.SOCKET_BAD {
-		return -1, false
+// Cross-platform wait handle backed by curl_multi_poll/wakeup so Linux, macOS,
+// and Windows all block on both the WebSocket socket and cross-thread wakes.
+Waiter :: struct {
+	multi: ^curl.CURLM,
+}
+
+waiter_open :: proc() -> Waiter {
+	sync.once_do(&curl_once, init_curl)
+	if !curl_ready {return {}}
+	return {multi = curl.multi_init()}
+}
+
+waiter_wake :: proc(waiter: ^Waiter) {
+	if waiter.multi != nil {curl.multi_wakeup(waiter.multi)}
+}
+
+waiter_close :: proc(waiter: ^Waiter) {
+	if waiter.multi != nil {curl.multi_cleanup(waiter.multi)}
+	waiter^ = {}
+}
+
+// Wait up to timeout_ms for incoming data on socket (if non-nil) or a wake.
+waiter_wait :: proc(waiter: ^Waiter, socket: ^WebSocket, timeout_ms: i32) {
+	if timeout_ms <= 0 {return}
+	if waiter.multi == nil {
+		cap_ms: i32 = socket != nil ? 20 : 100
+		time.sleep(time.Duration(min(timeout_ms, cap_ms)) * time.Millisecond)
+		return
 	}
-	return i64(sock), true
+	fd := curl.waitfd {
+		events = curl.WAIT_POLLIN,
+	}
+	fds: [^]curl.waitfd
+	nfds: c.uint
+	if socket != nil && socket.handle != nil {
+		sock: curl.socket_t = curl.SOCKET_BAD
+		if curl.easy_getinfo(socket.handle, .ACTIVESOCKET, &sock) == .E_OK &&
+		   sock != curl.SOCKET_BAD {
+			fd.fd = sock
+			fds = &fd
+			nfds = 1
+		}
+	}
+	_ = curl.multi_poll(waiter.multi, fds, nfds, c.int(timeout_ms), nil)
 }
 
 // ready=false means the socket drained to E_AGAIN; ok=false means reconnect.
