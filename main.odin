@@ -102,13 +102,9 @@ wake_app :: proc "c" (_: rawptr) {
 	_ = sdl.PushEvent(&event)
 }
 
-hit_index :: proc(id: string, point: sdl.FPoint, index: u32) -> bool {
+hit :: proc(id: string, point: sdl.FPoint, index: u32 = 0) -> bool {
 	data := clay.GetElementData(clay.ID(id, index))
 	return data.found && point_in_box(point, data.boundingBox)
-}
-
-hit :: proc(id: string, point: sdl.FPoint) -> bool {
-	return hit_index(id, point, 0)
 }
 
 // Point test against a known box, for floating panels whose state is latched
@@ -117,17 +113,14 @@ point_in_box :: proc(point: sdl.FPoint, box: clay.BoundingBox) -> bool {
 	return(
 		box.width > 0 &&
 		box.height > 0 &&
-		point.x >= box.x &&
-		point.x < box.x + box.width &&
-		point.y >= box.y &&
-		point.y < box.y + box.height \
+		sdl.PointInRectFloat(point, {box.x, box.y, box.width, box.height}) \
 	)
 }
 
 // Overscan items can have rectangles outside their scroll viewport. Drawing
 // is clipped by Clay, but explicit rectangle hit tests must check the clip too.
 hit_clipped :: proc(id, clip: string, point: sdl.FPoint, index: u32 = 0) -> bool {
-	return hit(clip, point) && hit_index(id, point, index)
+	return hit(clip, point) && hit(id, point, index)
 }
 
 // The grid card under the pointer, or -1. Overscan cards outside the viewport
@@ -152,7 +145,7 @@ artist_link_at :: proc(
 	point: sdl.FPoint,
 ) -> ^library.Artist_Link {
 	for index in 0 ..< min(len(links), 64) {
-		if links[index].uri != "" && hit_index(id, point, base + u32(index)) {return &links[index]}
+		if links[index].uri != "" && hit(id, point, base + u32(index)) {return &links[index]}
 	}
 	return nil
 }

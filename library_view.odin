@@ -93,7 +93,7 @@ track_skeleton :: proc(index: int, d: f32) {
 	if clay.UI()(
 	{
 		layout = {
-			sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(ROW_HEIGHT * d)},
+			sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(ROW_HEIGHT * d)},
 			padding = {left = u16(ROW_PAD_LEFT * d), right = u16(ROW_PAD_RIGHT * d)},
 			childAlignment = {y = .Center},
 			childGap = u16(ROW_GAP * d),
@@ -115,14 +115,14 @@ track_skeleton :: proc(index: int, d: f32) {
 		}
 		if clay.UI()(
 		{
-			layout = {sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(14 * d)}},
+			layout = {sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(14 * d)}},
 			backgroundColor = theme.card,
 			cornerRadius = clay.CornerRadiusAll(7 * d),
 		},
 		) {}
 		if clay.UI()(
 		{
-			layout = {sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(14 * d)}},
+			layout = {sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(14 * d)}},
 			backgroundColor = theme.card,
 			cornerRadius = clay.CornerRadiusAll(7 * d),
 		},
@@ -158,7 +158,7 @@ release_skeleton :: proc(card_width, row_height, d: f32) {
 		) {}
 		if clay.UI()(
 		{
-			layout = {sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(13 * d)}},
+			layout = {sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(13 * d)}},
 			backgroundColor = theme.card,
 			cornerRadius = clay.CornerRadiusAll(6 * d),
 		},
@@ -168,9 +168,7 @@ release_skeleton :: proc(card_width, row_height, d: f32) {
 
 list_spacer :: proc(height: f32) {
 	if height <= 0 {return}
-	clay.UI()(
-	{layout = {sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(height)}}},
-	)
+	clay.UI()({layout = {sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(height)}}})
 }
 
 // Scroll-edge fades over the library grid while content overflows past
@@ -337,11 +335,11 @@ library_card :: proc(
 	hovered := hover(clay.ID(id, index))
 	padding := 8 * d
 	cover_size := card_width - padding * 2
-	if clay.UI_WithId(clay.ID(id, index))(
+	if clay.UI(clay.ID(id, index))(
 	{
 		layout = {
 			layoutDirection = .TopToBottom,
-			sizing = {width = clay.SizingFixed(card_width), height = clay.SizingFit({})},
+			sizing = {width = clay.SizingFixed(card_width), height = clay.SizingFit()},
 			padding = clay.PaddingAll(u16(padding)),
 			childGap = u16(7 * d),
 		},
@@ -351,7 +349,7 @@ library_card :: proc(
 	) {
 		cover_element(textures, entry.image, cover_size, 8 * d)
 		if pinned {
-			if clay.UI_WithId(clay.ID("card_pin", index))(
+			if clay.UI(clay.ID("card_pin", index))(
 			{
 				layout = {
 					sizing = {width = clay.SizingFixed(22 * d), height = clay.SizingFixed(22 * d)},
@@ -377,7 +375,7 @@ library_card :: proc(
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
-				sizing = {width = clay.SizingGrow({})},
+				sizing = {width = clay.SizingGrow()},
 				childGap = u16(3 * d),
 			},
 		},
@@ -387,7 +385,7 @@ library_card :: proc(
 			if clay.UI()(
 			{
 				layout = {
-					sizing = {width = clay.SizingGrow({})},
+					sizing = {width = clay.SizingGrow()},
 					childAlignment = {y = .Center},
 					childGap = u16(EXPLICIT_BADGE_GAP * d),
 				},
@@ -425,7 +423,7 @@ sort_button :: proc(
 	d: f32,
 ) {
 	_ = hover(clay.ID("sort_button"))
-	if clay.UI_WithId(clay.ID("sort_button"))(
+	if clay.UI(clay.ID("sort_button"))(
 	{layout = {childGap = u16(6 * d), childAlignment = {y = .Center}}},
 	) {
 		icon_element(textures, "list-sort-descending", .Muted, 14 * d)
@@ -454,7 +452,7 @@ sidebar :: proc(
 	{
 		layout = {
 			layoutDirection = .TopToBottom,
-			sizing = {width = clay.SizingFixed(width * d), height = clay.SizingGrow({})},
+			sizing = {width = clay.SizingFixed(width * d), height = clay.SizingGrow()},
 			padding = {left = u16(18 * d), right = u16(18 * d), top = u16(18 * d)},
 			childGap = u16(18 * d),
 		},
@@ -465,7 +463,7 @@ sidebar :: proc(
 		if clay.UI()(
 		{
 			layout = {
-				sizing = {width = clay.SizingGrow({})},
+				sizing = {width = clay.SizingGrow()},
 				childGap = u16(8 * d),
 				childAlignment = {y = .Center},
 			},
@@ -475,7 +473,7 @@ sidebar :: proc(
 				chip(labels[index], u32(index), active == kind, d)
 			}
 			if !searching {
-				if clay.UI()({layout = {sizing = {width = clay.SizingGrow({})}}}) {}
+				if clay.UI()({layout = {sizing = {width = clay.SizingGrow()}}}) {}
 				sort_button(textures, app_state, active, width >= SORT_LABEL_MIN_WIDTH, d)
 			}
 		}
@@ -499,11 +497,11 @@ sidebar :: proc(
 				clay.Text(status, {fontSize = 13, textColor = theme.muted})
 			}
 		}
-		if clay.UI_WithId(clay.ID("library_grid"))(
+		if clay.UI(clay.ID("library_grid"))(
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
-				sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+				sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 				childGap = 0,
 			},
 			clip = {horizontal = true, vertical = true, childOffset = scroll_offset()},
@@ -571,12 +569,12 @@ loading_spinner :: proc(fx: ^Button_Fx_Ctx, d: f32) {
 	if clay.UI()(
 	{
 		layout = {
-			sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+			sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 			childAlignment = {x = .Center, y = .Center},
 		},
 	},
 	) {
-		if clay.UI_WithId(clay.ID("detail_spinner"))(
+		if clay.UI(clay.ID("detail_spinner"))(
 		{
 			layout = {
 				sizing = {width = clay.SizingFixed(24 * d), height = clay.SizingFixed(24 * d)},
@@ -670,10 +668,10 @@ track_list_row :: proc(
 	artist_box := max(0, row_text - title_box - extra)
 	row_id := clay.ID("track_row", u32(index))
 	highlighted := hover(row_id) || menu_targets(view.menu, row_id, row.uri)
-	if clay.UI_WithId(row_id)(
+	if clay.UI(row_id)(
 	{
 		layout = {
-			sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(ROW_HEIGHT * d)},
+			sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(ROW_HEIGHT * d)},
 			padding = {left = u16(ROW_PAD_LEFT * d), right = u16(ROW_PAD_RIGHT * d)},
 			childAlignment = {y = .Center},
 			childGap = u16(ROW_GAP * d),
@@ -726,7 +724,7 @@ track_list_row :: proc(
 			if row.explicit {explicit_badge(ui_state, d)}
 		}
 		if clay.UI()(
-		{layout = {sizing = {width = clay.SizingGrow({})}, childAlignment = {y = .Center}}},
+		{layout = {sizing = {width = clay.SizingGrow()}, childAlignment = {y = .Center}}},
 		) {
 			artist_links_row(
 				ui_state,
@@ -739,7 +737,7 @@ track_list_row :: proc(
 		for width, i in ([]f32{album_width, date_width}) {
 			if width <= 0 {continue}
 			id := i == 0 ? "track_album" : "track_added"
-			if clay.UI_WithId(clay.ID(id, u32(index)))(
+			if clay.UI(clay.ID(id, u32(index)))(
 			{layout = {sizing = {width = clay.SizingFixed(width)}}},
 			) {
 				if i == 0 {
@@ -893,16 +891,16 @@ track_table :: proc(
 	{
 		layout = {
 			layoutDirection = .TopToBottom,
-			sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+			sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 			childGap = u16(2 * d),
 		},
 	},
 	) {
 		// Keep the shared column header outside the scrolling track list.
-		if clay.UI_WithId(clay.ID("track_header"))(
+		if clay.UI(clay.ID("track_header"))(
 		{
 			layout = {
-				sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(36 * d)},
+				sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(36 * d)},
 				padding = {left = u16(ROW_PAD_LEFT * d), right = u16(ROW_PAD_RIGHT * d)},
 				childAlignment = {y = .Center},
 				childGap = u16(ROW_GAP * d),
@@ -924,15 +922,13 @@ track_table :: proc(
 			) {
 				clay.Text("Title", {fontSize = 13, textColor = theme.muted})
 			}
-			if clay.UI()({layout = {sizing = {width = clay.SizingGrow({})}}}) {
+			if clay.UI()({layout = {sizing = {width = clay.SizingGrow()}}}) {
 				clay.Text("Artist", {fontSize = 13, textColor = theme.muted})
 			}
 			for width, i in ([]f32{album_width, date_width}) {
 				if width <= 0 {continue}
 				id := i == 0 ? "album_header" : "added_header"
-				if clay.UI_WithId(clay.ID(id))(
-				{layout = {sizing = {width = clay.SizingFixed(width)}}},
-				) {
+				if clay.UI(clay.ID(id))({layout = {sizing = {width = clay.SizingFixed(width)}}}) {
 					clay.Text(
 						i == 0 ? "Album" : "Date added",
 						{fontSize = 13, textColor = theme.muted},
@@ -970,11 +966,11 @@ track_table :: proc(
 				icon_element(textures, "clock", .Muted, 15 * d)
 			}
 		}
-		if clay.UI_WithId(clay.ID("detail_rows"))(
+		if clay.UI(clay.ID("detail_rows"))(
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
-				sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+				sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 				childGap = u16(2 * d),
 			},
 			clip = {horizontal = true, vertical = true, childOffset = scroll_offset()},
@@ -1025,11 +1021,11 @@ artist_page :: proc(
 	ui_state: ^ui.State,
 	visible: ^Frame_Visible,
 ) {
-	if clay.UI_WithId(clay.ID("detail_rows"))(
+	if clay.UI(clay.ID("detail_rows"))(
 	{
 		layout = {
 			layoutDirection = .TopToBottom,
-			sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+			sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 			padding = {left = u16(20 * d), right = u16(20 * d)},
 			childGap = u16(8 * d),
 		},
@@ -1049,12 +1045,12 @@ artist_page :: proc(
 			{
 				layout = {
 					layoutDirection = .TopToBottom,
-					sizing = {width = clay.SizingGrow({})},
+					sizing = {width = clay.SizingGrow()},
 					childGap = u16(2 * d),
 				},
 			},
 			) {
-				if clay.UI_WithId(clay.ID("popular_title"))({}) {
+				if clay.UI(clay.ID("popular_title"))({}) {
 					clay.Text("Popular", {fontSize = 22, textColor = theme.text})
 				}
 				row_text, title_max, column_box, track_gap, row_columns := track_row_boxes(
@@ -1161,7 +1157,7 @@ release_section :: proc(
 ) {
 	next_leading = leading
 	if len(group.items) == 0 && group.total == 0 && !group.has_more && group.error == 0 {return}
-	if clay.UI_WithId(clay.ID(title_id))({layout = {layoutDirection = .TopToBottom}}) {
+	if clay.UI(clay.ID(title_id))({layout = {layoutDirection = .TopToBottom}}) {
 		clay.Text(title, {fontSize = 22, textColor = theme.text})
 		if group.error != 0 {
 			clay.Text(page_error_text(group.error), {fontSize = 14, textColor = theme.muted})
@@ -1328,7 +1324,7 @@ metadata_link :: proc(
 		clay.Text(name, config)
 		return
 	}
-	if clay.UI_WithId(clay.ID(id, index))({layout = {sizing = {width = clay.SizingFit({})}}}) {
+	if clay.UI(clay.ID(id, index))({layout = {sizing = {width = clay.SizingFit()}}}) {
 		clay.Text(name, config)
 	}
 }
@@ -1485,10 +1481,10 @@ hero_banner :: proc(
 	} else if summary != "" {
 		metadata = fmt.tprintf("%s • %s", metadata, summary)
 	}
-	if clay.UI_WithId(clay.ID("hero_banner"))(
+	if clay.UI(clay.ID("hero_banner"))(
 	{layout = {sizing = {width = clay.SizingFixed(available), height = clay.SizingFixed(height)}}},
 	) {
-		clay.UI_WithId(clay.ID("hero_banner_image"))(
+		clay.UI(clay.ID("hero_banner_image"))(
 		{
 			layout = {
 				sizing = {width = clay.SizingFixed(available), height = clay.SizingFixed(height)},
@@ -1506,7 +1502,7 @@ hero_banner :: proc(
 			fade_height,
 			height - fade_height,
 		)
-		if clay.UI_WithId(clay.ID("hero_caption"))(
+		if clay.UI(clay.ID("hero_caption"))(
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
@@ -1560,7 +1556,7 @@ detail_hero :: proc(
 	if clay.UI()(
 	{
 		layout = {
-			sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(hero_cover + 48 * d)},
+			sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(hero_cover + 48 * d)},
 			padding = clay.PaddingAll(u16(24 * d)),
 			childGap = u16(24 * d),
 			childAlignment = {y = .Center},
@@ -1587,7 +1583,7 @@ detail_hero :: proc(
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
-				sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+				sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 				childGap = u16(8 * d),
 				childAlignment = {y = .Center},
 			},
@@ -1602,7 +1598,7 @@ detail_hero :: proc(
 				if clay.UI()(
 				{
 					layout = {
-						sizing = {width = clay.SizingGrow({})},
+						sizing = {width = clay.SizingGrow()},
 						childAlignment = {y = .Center},
 					},
 					clip = {horizontal = true},
@@ -1689,7 +1685,7 @@ detail_page :: proc(
 	{
 		layout = {
 			layoutDirection = .TopToBottom,
-			sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+			sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 			padding = {right = u16(SCROLLBAR_OUTSET * d)},
 		},
 	},
@@ -1704,7 +1700,7 @@ detail_page :: proc(
 			{
 				layout = {
 					layoutDirection = .TopToBottom,
-					sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+					sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 					padding = clay.PaddingAll(u16(32 * d)),
 					childGap = u16(12 * d),
 				},
@@ -1728,7 +1724,7 @@ detail_page :: proc(
 		if clay.UI()(
 		{
 			layout = {
-				sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(72 * d)},
+				sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(72 * d)},
 				padding = {left = u16(28 * d), right = u16(28 * d)},
 				childGap = u16(20 * d),
 				childAlignment = {y = .Center},
@@ -1816,7 +1812,7 @@ detail_page :: proc(
 			{
 				layout = {
 					layoutDirection = .TopToBottom,
-					sizing = {width = clay.SizingGrow({})},
+					sizing = {width = clay.SizingGrow()},
 					padding = clay.PaddingAll(u16(28 * d)),
 					childGap = u16(8 * d),
 				},
@@ -1848,7 +1844,7 @@ detail_page :: proc(
 			{
 				layout = {
 					layoutDirection = .TopToBottom,
-					sizing = {width = clay.SizingGrow({})},
+					sizing = {width = clay.SizingGrow()},
 					padding = clay.PaddingAll(u16(28 * d)),
 					childGap = u16(8 * d),
 				},

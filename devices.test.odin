@@ -29,9 +29,9 @@ floating_picker_panels_keep_rows_bounded :: proc(t: ^testing.T) {
 		for _ in 0 ..< 3 {
 			clay.BeginLayout()
 			if clay.UI()(
-			{layout = {sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})}}},
+			{layout = {sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()}}},
 			) {
-				if clay.UI_WithId(clay.ID("footer_devices"))(
+				if clay.UI(clay.ID("footer_devices"))(
 				{
 					layout = {
 						sizing = {

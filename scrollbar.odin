@@ -41,7 +41,7 @@ scrollbar :: proc(container, name: string, d: f32) {
 		2 * d,
 	)
 	if !visible {return}
-	if clay.UI_WithId(clay.ID(name))(
+	if clay.UI(clay.ID(name))(
 	{
 		layout = {
 			sizing = {

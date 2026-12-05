@@ -122,10 +122,8 @@ size :: proc(state: ^State) -> (width, height: c.int) {
 
 // Refresh once before layout; text measurement and drawing use the same scale.
 update_scale :: proc(state: ^State) -> f32 {
-	pixels, _ := size(state)
-	logical: c.int
-	_ = sdl.GetWindowSize(state.window, &logical, nil)
-	state.density = logical > 0 ? f32(pixels) / f32(logical) : 1
+	density := sdl.GetWindowPixelDensity(state.window)
+	state.density = density > 0 ? density : 1
 	return state.density
 }
 

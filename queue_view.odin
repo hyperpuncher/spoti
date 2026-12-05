@@ -25,13 +25,10 @@ queue_row :: proc(
 ) {
 	id := current ? clay.ID("queue_current") : clay.ID("queue_item", u32(index))
 	highlighted := hover(id) || menu_targets(menu, id, item.uri)
-	if clay.UI_WithId(id)(
+	if clay.UI(id)(
 	{
 		layout = {
-			sizing = {
-				width = clay.SizingGrow({}),
-				height = clay.SizingFixed(QUEUE_ROW_HEIGHT * d),
-			},
+			sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(QUEUE_ROW_HEIGHT * d)},
 			padding = {left = u16(8 * d), right = u16(8 * d)},
 			childGap = u16(8 * d),
 			childAlignment = {y = .Center},
@@ -44,7 +41,7 @@ queue_row :: proc(
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
-				sizing = {width = clay.SizingGrow({})},
+				sizing = {width = clay.SizingGrow()},
 				childGap = u16(3 * d),
 			},
 		},
@@ -88,11 +85,11 @@ queue_panel :: proc(
 ) -> (
 	shown: Visible_Items,
 ) {
-	if clay.UI_WithId(clay.ID("queue_panel"))(
+	if clay.UI(clay.ID("queue_panel"))(
 	{
 		layout = {
 			layoutDirection = .TopToBottom,
-			sizing = {width = clay.SizingFixed(width), height = clay.SizingGrow({})},
+			sizing = {width = clay.SizingFixed(width), height = clay.SizingGrow()},
 			padding = {
 				left = u16(12 * d),
 				right = u16((12 + SCROLLBAR_OUTSET) * d),
@@ -108,13 +105,13 @@ queue_panel :: proc(
 		if clay.UI()(
 		{
 			layout = {
-				sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(36 * d)},
+				sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(36 * d)},
 				childAlignment = {y = .Center},
 			},
 		},
 		) {
 			if clay.UI()(
-			{layout = {sizing = {width = clay.SizingGrow({})}}},
+			{layout = {sizing = {width = clay.SizingGrow()}}},
 			) {clay.Text("Queue", {fontId = 2, fontSize = 20, textColor = theme.text})}
 			icon_button("queue_close", "chevron-right", .Muted, textures, fx, d, icon_size = 18)
 		}
@@ -144,11 +141,11 @@ queue_panel :: proc(
 			return
 		}
 		clay.Text("Next up", {fontId = 3, fontSize = 14, textColor = theme.text})
-		if clay.UI_WithId(clay.ID("queue_rows"))(
+		if clay.UI(clay.ID("queue_rows"))(
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
-				sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+				sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 			},
 			clip = {horizontal = true, vertical = true, childOffset = scroll_offset()},
 		},

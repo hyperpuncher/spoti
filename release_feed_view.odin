@@ -71,7 +71,7 @@ release_feed_visible_indices :: proc(
 feed_filter_at :: proc(point: sdl.FPoint) -> (option: Release_Filter, ok: bool) {
 	filters := RELEASE_FILTERS
 	for filter, index in filters {
-		if hit_index("feed_filter", point, u32(index)) {return filter, true}
+		if hit("feed_filter", point, u32(index)) {return filter, true}
 	}
 	return .All, false
 }
@@ -127,7 +127,7 @@ release_feed_page :: proc(
 	{
 		layout = {
 			layoutDirection = .TopToBottom,
-			sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+			sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 			padding = {right = u16(SCROLLBAR_OUTSET * d)},
 		},
 	},
@@ -136,7 +136,7 @@ release_feed_page :: proc(
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
-				sizing = {width = clay.SizingGrow({})},
+				sizing = {width = clay.SizingGrow()},
 				padding = clay.PaddingAll(u16(24 * d)),
 				childGap = u16(8 * d),
 			},
@@ -150,7 +150,7 @@ release_feed_page :: proc(
 			if clay.UI()(
 			{
 				layout = {
-					sizing = {width = clay.SizingGrow({})},
+					sizing = {width = clay.SizingGrow()},
 					padding = {top = u16(4 * d), bottom = u16(2 * d)},
 					childGap = u16(8 * d),
 					childAlignment = {y = .Center},
@@ -198,11 +198,11 @@ release_feed_page :: proc(
 			}
 			clay.Text(status, {fontSize = 13, textColor = theme.muted})
 		}
-		if clay.UI_WithId(clay.ID("detail_rows"))(
+		if clay.UI(clay.ID("detail_rows"))(
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
-				sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+				sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 				padding = {left = u16(24 * d), right = u16(24 * d)},
 			},
 			clip = {horizontal = true, vertical = true, childOffset = scroll_offset()},
@@ -215,11 +215,11 @@ release_feed_page :: proc(
 				release := &feed.items[index]
 				entry := &release.entry
 				_ = hover(clay.ID("feed_row", u32(index)))
-				if clay.UI_WithId(clay.ID("feed_row", u32(index)))(
+				if clay.UI(clay.ID("feed_row", u32(index)))(
 				{
 					layout = {
 						sizing = {
-							width = clay.SizingGrow({}),
+							width = clay.SizingGrow(),
 							height = clay.SizingFixed(FEED_ROW_HEIGHT * d),
 						},
 						padding = {top = u16(12 * d), bottom = u16(12 * d)},
@@ -233,7 +233,7 @@ release_feed_page :: proc(
 					{
 						layout = {
 							layoutDirection = .TopToBottom,
-							sizing = {width = clay.SizingGrow({})},
+							sizing = {width = clay.SizingGrow()},
 							childGap = u16(8 * d),
 						},
 					},

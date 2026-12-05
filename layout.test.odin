@@ -211,7 +211,7 @@ large_library_grid_layout_is_bounded :: proc(t: ^testing.T) {
 						testing.expect(t, hit("footer_next", point))
 						overlapped := false
 						for index in visible.tracks.first ..< visible.tracks.last {
-							if hit_index("track_row", point, u32(index)) {overlapped = true}
+							if hit("track_row", point, u32(index)) {overlapped = true}
 							testing.expect(
 								t,
 								!hit_clipped("track_row", "detail_rows", point, u32(index)),
@@ -451,10 +451,7 @@ wide_detail_pages_keep_layout_bounded :: proc(t: ^testing.T) {
 			0,
 		),
 	)
-	testing.expect(
-		t,
-		!hit_index("album_link", {album.x + album.width - 1, link.y + link.height / 2}, 0),
-	)
+	testing.expect(t, !hit("album_link", {album.x + album.width - 1, link.y + link.height / 2}, 0))
 	testing.expect(t, !clay.GetElementData(clay.ID("album_link", 1)).found)
 	// A collection card must use normal navigation, including a back entry.
 	fake_worker: thread.Thread

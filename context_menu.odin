@@ -234,11 +234,11 @@ context_menu :: proc(
 ) {
 	if menu == nil || !menu.open {return}
 	x, y := place_context_menu(menu, state, viewport_width, viewport_height, d)
-	if clay.UI_WithId(clay.ID("context_menu"))(
+	if clay.UI(clay.ID("context_menu"))(
 	{
 		layout = {
 			layoutDirection = .TopToBottom,
-			sizing = {width = clay.SizingFit({}), height = clay.SizingFit({})},
+			sizing = {width = clay.SizingFit(), height = clay.SizingFit()},
 			padding = clay.PaddingAll(u16(6 * d)),
 			childGap = u16(2 * d),
 		},
@@ -252,10 +252,10 @@ context_menu :: proc(
 		reserve := menu.selected >= 0 && menu.selected < menu.count
 		for index in 0 ..< menu.count {
 			hovered := hover(clay.ID("menu_item", u32(index)))
-			if clay.UI_WithId(clay.ID("menu_item", u32(index)))(
+			if clay.UI(clay.ID("menu_item", u32(index)))(
 			{
 				layout = {
-					sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(32 * d)},
+					sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(32 * d)},
 					padding = {left = u16(10 * d), right = u16(10 * d)},
 					childGap = u16(8 * d),
 					childAlignment = {y = .Center},
@@ -310,7 +310,7 @@ playlist_picker :: proc(menu: ^Context_Menu, d, viewport_width, viewport_height:
 	picker_y := add_box.y
 	if picker_y + panel_height > viewport_height {picker_y -= panel_height}
 	picker_y = clamp(picker_y, 0, max(0, viewport_height - panel_height))
-	if clay.UI_WithId(clay.ID("playlist_picker_panel"))(
+	if clay.UI(clay.ID("playlist_picker_panel"))(
 	{
 		layout = {
 			layoutDirection = .TopToBottom,
@@ -329,11 +329,11 @@ playlist_picker :: proc(menu: ^Context_Menu, d, viewport_width, viewport_height:
 			clay.Text("No playlists you can edit", {fontSize = 13, textColor = theme.muted})
 			return
 		}
-		if clay.UI_WithId(clay.ID("playlist_picker"))(
+		if clay.UI(clay.ID("playlist_picker"))(
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
-				sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+				sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 				childGap = u16(2 * d),
 			},
 			clip = {vertical = true, childOffset = scroll_offset()},
@@ -351,11 +351,11 @@ playlist_picker :: proc(menu: ^Context_Menu, d, viewport_width, viewport_height:
 			for index in visible.first ..< visible.last {
 				entry := menu.picker_items[index]
 				hovered := hover(clay.ID("picker_item", u32(index)))
-				if clay.UI_WithId(clay.ID("picker_item", u32(index)))(
+				if clay.UI(clay.ID("picker_item", u32(index)))(
 				{
 					layout = {
 						sizing = {
-							width = clay.SizingGrow({}),
+							width = clay.SizingGrow(),
 							height = clay.SizingFixed((PICKER_ROW - 2) * d),
 						},
 						padding = {left = u16(8 * d), right = u16(8 * d)},
@@ -369,7 +369,7 @@ playlist_picker :: proc(menu: ^Context_Menu, d, viewport_width, viewport_height:
 					if clay.UI()(
 					{
 						layout = {
-							sizing = {width = clay.SizingGrow({})},
+							sizing = {width = clay.SizingGrow()},
 							childGap = u16(8 * d),
 							childAlignment = {y = .Center},
 						},
@@ -407,7 +407,7 @@ device_panel :: proc(view: View, textures: ^Textures, d: f32) {
 	anchor := clay.GetElementData(clay.ID("footer_devices")).boundingBox
 	panel_x := anchor.x + anchor.width - PICKER_WIDTH * d
 	panel_y := anchor.y - panel_height - 8 * d
-	if clay.UI_WithId(clay.ID("device_panel"))(
+	if clay.UI(clay.ID("device_panel"))(
 	{
 		layout = {
 			layoutDirection = .TopToBottom,
@@ -428,7 +428,7 @@ device_panel :: proc(view: View, textures: ^Textures, d: f32) {
 			if clay.UI()(
 			{
 				layout = {
-					sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+					sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 					padding = {left = u16(10 * d), right = u16(10 * d)},
 					childAlignment = {y = .Center},
 				},
@@ -438,11 +438,11 @@ device_panel :: proc(view: View, textures: ^Textures, d: f32) {
 			}
 			return
 		}
-		if clay.UI_WithId(clay.ID("device_picker"))(
+		if clay.UI(clay.ID("device_picker"))(
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
-				sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+				sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 				childGap = u16(2 * d),
 			},
 			clip = {vertical = true, childOffset = scroll_offset()},
@@ -450,11 +450,11 @@ device_panel :: proc(view: View, textures: ^Textures, d: f32) {
 		) {
 			for device, index in rows {
 				hovered := !device.restricted && hover(clay.ID("device_item", u32(index)))
-				if clay.UI_WithId(clay.ID("device_item", u32(index)))(
+				if clay.UI(clay.ID("device_item", u32(index)))(
 				{
 					layout = {
 						sizing = {
-							width = clay.SizingGrow({}),
+							width = clay.SizingGrow(),
 							height = clay.SizingFixed((DEVICE_ROW - 2) * d),
 						},
 						padding = {left = u16(10 * d), right = u16(10 * d)},
@@ -473,7 +473,7 @@ device_panel :: proc(view: View, textures: ^Textures, d: f32) {
 					{
 						layout = {
 							layoutDirection = .TopToBottom,
-							sizing = {width = clay.SizingGrow({})},
+							sizing = {width = clay.SizingGrow()},
 							childGap = u16(3 * d),
 						},
 						clip = {horizontal = true},

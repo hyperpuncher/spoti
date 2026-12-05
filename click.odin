@@ -70,7 +70,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		picked := false
 		if menu.picker_open {
 			for entry, index in menu.picker_items {
-				if !hit_index("picker_item", mouse_click, u32(index)) {continue}
+				if !hit("picker_item", mouse_click, u32(index)) {continue}
 				if strings.has_prefix(entry.uri, "spotify:playlist:") {
 					_ = library.queue_playlist_write(
 						&library_client,
@@ -86,7 +86,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		keep_open := false
 		if !picked {
 			for index in 0 ..< menu.count {
-				if !hit_index("menu_item", mouse_click, u32(index)) {continue}
+				if !hit("menu_item", mouse_click, u32(index)) {continue}
 				switch menu.entries[index].action {
 				case .Pin:
 					_ = state_toggle_pin(&app_state, menu.uri)
@@ -196,14 +196,14 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			for index in release_feed_visible_indices(library_client.release_feed.items[:], release_filter, visible.feed) {
 				if !hit_clipped("feed_row", "detail_rows", mouse_click, u32(index)) {continue}
 				release := &library_client.release_feed.items[index]
-				if hit_index("feed_save", mouse_click, u32(index)) {
+				if hit("feed_save", mouse_click, u32(index)) {
 					_ = library.toggle_like(
 						&library_client,
 						.Album,
 						release.entry.uri[len("spotify:album:"):],
 						!release_feed_saved(&library_client, release),
 					)
-				} else if hit_index("feed_play", mouse_click, u32(index)) {
+				} else if hit("feed_play", mouse_click, u32(index)) {
 					if release_feed_open_album(&library_client, release.entry) {
 						replace_string(&release_play_uri, release.entry.uri)
 					}
@@ -288,7 +288,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				tabs := library_tabs[:]
 				if search_mode {tabs = search_tabs[:]}
 				for tab, index in tabs {
-					if !hit_index("chip", mouse_click, u32(index)) {continue}
+					if !hit("chip", mouse_click, u32(index)) {continue}
 					current := search_mode ? search_kind : filter
 					if current != tab {
 						if search_mode {search_kind = tab} else {

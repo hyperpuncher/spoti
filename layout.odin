@@ -122,10 +122,10 @@ View :: struct {
 
 chip :: proc(label: string, id: u32, active: bool, d: f32, name: string = "chip") {
 	element_id := clay.ID(name, id)
-	if clay.UI_WithId(element_id)(
+	if clay.UI(element_id)(
 	{
 		layout = {
-			sizing = {width = clay.SizingFit({}), height = clay.SizingFixed(32 * d)},
+			sizing = {width = clay.SizingFit(), height = clay.SizingFixed(32 * d)},
 			padding = clay.PaddingAll(u16(14 * d)),
 			childAlignment = {y = .Center},
 		},
@@ -213,9 +213,9 @@ input_text :: proc(view: View) {
 		return
 	}
 	view.input_editor.placeholder = view.input
-	clay.UI_WithId(clay.ID("input_content"))(
+	clay.UI(clay.ID("input_content"))(
 	{
-		layout = {sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})}},
+		layout = {sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()}},
 		custom = {customData = view.input_editor},
 	},
 	)
@@ -224,7 +224,7 @@ input_text :: proc(view: View) {
 search_input :: proc(view: View, textures: ^Textures, width: clay.SizingAxis, d: f32) {
 	has_text := view.input_editor != nil && len(view.input_editor.input) > 0
 	_ = hover(clay.ID("track_input"), .Text)
-	if clay.UI_WithId(clay.ID("track_input"))(
+	if clay.UI(clay.ID("track_input"))(
 	{
 		layout = {
 			sizing = {width = width, height = clay.SizingFixed(40 * d)},
@@ -240,7 +240,7 @@ search_input :: proc(view: View, textures: ^Textures, width: clay.SizingAxis, d:
 		input_text(view)
 		if has_text {
 			hovered := hover(clay.ID("search_clear"))
-			if clay.UI_WithId(clay.ID("search_clear"))(
+			if clay.UI(clay.ID("search_clear"))(
 			{
 				layout = {
 					sizing = {width = clay.SizingFixed(68 * d), height = clay.SizingFixed(28 * d)},
@@ -309,7 +309,7 @@ top_bar :: proc(view: View, textures: ^Textures, fx: ^Button_Fx_Ctx, d: f32) {
 	if clay.UI()(
 	{
 		layout = {
-			sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(58 * d)},
+			sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(58 * d)},
 			padding = {left = padding, right = padding},
 			childAlignment = {x = .Center, y = .Center},
 			childGap = u16(4 * d),
@@ -374,7 +374,7 @@ icon_button :: proc(
 		}
 	}
 	size := icon_size * d * scale
-	if clay.UI_WithId(clay.ID(id, index))(
+	if clay.UI(clay.ID(id, index))(
 	{
 		layout = {
 			sizing = {
@@ -399,7 +399,7 @@ round_play_button :: proc(
 	index: u32 = 0,
 ) {
 	scale, over := button_fx(fx, id, enabled, index)
-	if clay.UI_WithId(clay.ID(id, index))(
+	if clay.UI(clay.ID(id, index))(
 	{
 		layout = {
 			sizing = {width = clay.SizingFixed(size * d), height = clay.SizingFixed(size * d)},
@@ -441,7 +441,7 @@ player_bar :: proc(
 	if clay.UI()(
 	{
 		layout = {
-			sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(92 * d)},
+			sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(92 * d)},
 			padding = clay.PaddingAll(padding),
 			childGap = gap,
 			childAlignment = {y = .Center},
@@ -449,10 +449,10 @@ player_bar :: proc(
 		backgroundColor = theme.player,
 	},
 	) {
-		if clay.UI_WithId(clay.ID("footer_metadata"))(
+		if clay.UI(clay.ID("footer_metadata"))(
 		{
 			layout = {
-				sizing = {width = clay.SizingFixed(left_width), height = clay.SizingGrow({})},
+				sizing = {width = clay.SizingFixed(left_width), height = clay.SizingGrow()},
 				childGap = cover_gap,
 				childAlignment = {y = .Center},
 			},
@@ -477,7 +477,7 @@ player_bar :: proc(
 			{
 				layout = {
 					layoutDirection = .TopToBottom,
-					sizing = {width = clay.SizingGrow({})},
+					sizing = {width = clay.SizingGrow()},
 					childGap = u16(3 * d),
 				},
 			},
@@ -486,8 +486,8 @@ player_bar :: proc(
 				// already white; the pointer alone marks it, while the
 				// artist brightens like every other quiet icon.
 				if view.album_linked {_ = hover(clay.ID("footer_title"))}
-				if clay.UI_WithId(clay.ID("footer_title"))(
-				{layout = {sizing = {width = clay.SizingFit({})}}},
+				if clay.UI(clay.ID("footer_title"))(
+				{layout = {sizing = {width = clay.SizingFit()}}},
 				) {
 					fitted_text(
 						ui_state,
@@ -521,7 +521,7 @@ player_bar :: proc(
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
-				sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+				sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 				childGap = u16(8 * d),
 				childAlignment = {x = .Center, y = .Center},
 			},
@@ -589,10 +589,10 @@ player_bar :: proc(
 			) {
 				clay.Text(view.elapsed, {fontId = 1, fontSize = 12, textColor = theme.muted})
 				if view.seek_enabled {_ = hover(clay.ID("seek_slider"))}
-				if clay.UI_WithId(clay.ID("seek_slider"))(
+				if clay.UI(clay.ID("seek_slider"))(
 				{
 					layout = {
-						sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(24 * d)},
+						sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(24 * d)},
 						childAlignment = {y = .Center},
 					},
 				},
@@ -600,10 +600,7 @@ player_bar :: proc(
 					if clay.UI()(
 					{
 						layout = {
-							sizing = {
-								width = clay.SizingGrow({}),
-								height = clay.SizingFixed(4 * d),
-							},
+							sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(4 * d)},
 						},
 						backgroundColor = theme.card,
 						cornerRadius = clay.CornerRadiusAll(2 * d),
@@ -631,7 +628,7 @@ player_bar :: proc(
 		if clay.UI()(
 		{
 			layout = {
-				sizing = {width = clay.SizingFixed(220 * d + extra), height = clay.SizingGrow({})},
+				sizing = {width = clay.SizingFixed(220 * d + extra), height = clay.SizingGrow()},
 				childGap = u16(10 * d),
 				childAlignment = {x = .Right, y = .Center},
 			},
@@ -657,7 +654,7 @@ player_bar :: proc(
 			)
 			icon_element(textures, "volume-2", .Muted, 18 * d)
 			_ = hover(clay.ID("volume_slider"))
-			if clay.UI_WithId(clay.ID("volume_slider"))(
+			if clay.UI(clay.ID("volume_slider"))(
 			{
 				layout = {
 					sizing = {width = clay.SizingFixed(90 * d), height = clay.SizingFixed(24 * d)},
@@ -705,7 +702,7 @@ autoscroll_indicator :: proc(view: View, textures: ^Textures, d: f32) {
 	background := theme.text
 	background.a = 220
 	_ = hover(clay.ID("autoscroll"))
-	if clay.UI_WithId(clay.ID("autoscroll"))(
+	if clay.UI(clay.ID("autoscroll"))(
 	{
 		layout = {
 			sizing = {width = clay.SizingFixed(size), height = clay.SizingFixed(size)},
@@ -728,7 +725,7 @@ autoscroll_indicator :: proc(view: View, textures: ^Textures, d: f32) {
 // playlist card. Passthrough so it never steals the pointer from the target.
 drag_ghost :: proc(view: View, d: f32) {
 	if !view.drag_active || len(view.drag_label) == 0 {return}
-	if clay.UI_WithId(clay.ID("drag_ghost"))(
+	if clay.UI(clay.ID("drag_ghost"))(
 	{
 		layout = {
 			sizing = {width = clay.SizingFit({max = 220 * d}), height = clay.SizingFixed(34 * d)},
@@ -753,7 +750,7 @@ drag_ghost :: proc(view: View, d: f32) {
 // Passthrough so it never blocks a click.
 toast_banner :: proc(view: View, d: f32) {
 	if len(view.toast) == 0 {return}
-	if clay.UI_WithId(clay.ID("toast"))(
+	if clay.UI(clay.ID("toast"))(
 	{
 		layout = {
 			sizing = {width = clay.SizingFit({max = 420 * d}), height = clay.SizingFixed(40 * d)},
@@ -784,7 +781,7 @@ sign_in_screen :: proc(state: library.State, view: View, textures: ^Textures, d:
 	{
 		layout = {
 			layoutDirection = .TopToBottom,
-			sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+			sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 			padding = clay.PaddingAll(u16(32 * d)),
 			childGap = u16(12 * d),
 			childAlignment = {x = .Center, y = .Center},
@@ -797,7 +794,7 @@ sign_in_screen :: proc(state: library.State, view: View, textures: ^Textures, d:
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
-				sizing = {width = clay.SizingFit({})},
+				sizing = {width = clay.SizingFit()},
 				childGap = u16(12 * d),
 				childAlignment = {x = .Center},
 			},
@@ -840,7 +837,7 @@ setup_step :: proc(
 	if clay.UI()(
 	{
 		layout = {
-			sizing = {width = clay.SizingGrow({})},
+			sizing = {width = clay.SizingGrow()},
 			childGap = u16(12 * d),
 			childAlignment = {y = .Top},
 		},
@@ -865,7 +862,7 @@ setup_step :: proc(
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
-				sizing = {width = clay.SizingGrow({})},
+				sizing = {width = clay.SizingGrow()},
 				childGap = u16(8 * d),
 			},
 		},
@@ -879,10 +876,10 @@ setup_step :: proc(
 				sign_in_button("setup_dashboard", "Open dashboard", d)
 			case .Redirect:
 				hovered := hover(clay.ID("setup_redirect"))
-				if clay.UI_WithId(clay.ID("setup_redirect"))(
+				if clay.UI(clay.ID("setup_redirect"))(
 				{
 					layout = {
-						sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(42 * d)},
+						sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(42 * d)},
 						padding = {left = u16(14 * d), right = u16(14 * d)},
 						childAlignment = {y = .Center},
 						childGap = u16(8 * d),
@@ -895,15 +892,15 @@ setup_step :: proc(
 						oauth.WEB_REDIRECT_URI,
 						{fontId = 1, fontSize = 13, textColor = theme.text, wrapMode = .None},
 					)
-					if clay.UI()({layout = {sizing = {width = clay.SizingGrow({})}}}) {}
+					if clay.UI()({layout = {sizing = {width = clay.SizingGrow()}}}) {}
 					icon_element(textures, "copy", hovered ? .White : .Muted, 16 * d)
 				}
 			case .Client_ID:
 				_ = hover(clay.ID("setup_field"), .Text)
-				if clay.UI_WithId(clay.ID("setup_field"))(
+				if clay.UI(clay.ID("setup_field"))(
 				{
 					layout = {
-						sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(42 * d)},
+						sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(42 * d)},
 						padding = {left = u16(14 * d), right = u16(14 * d)},
 						childAlignment = {y = .Center},
 					},
@@ -924,7 +921,7 @@ setup_step :: proc(
 					if clay.UI()(
 					{
 						layout = {
-							sizing = {width = clay.SizingGrow({})},
+							sizing = {width = clay.SizingGrow()},
 							padding = {
 								left = u16(12 * d),
 								right = u16(12 * d),
@@ -974,7 +971,7 @@ setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
-				sizing = {width = clay.SizingGrow({})},
+				sizing = {width = clay.SizingGrow()},
 				childGap = u16(20 * d),
 			},
 		},
@@ -1012,11 +1009,11 @@ setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 }
 
 sign_in_button :: proc(id, label: string, d: f32, grow := false) {
-	if clay.UI_WithId(clay.ID(id))(
+	if clay.UI(clay.ID(id))(
 	{
 		layout = {
 			sizing = {
-				width = grow ? clay.SizingGrow({}) : clay.SizingFit({}),
+				width = grow ? clay.SizingGrow() : clay.SizingFit(),
 				height = clay.SizingFixed(40 * d),
 			},
 			padding = {left = u16(20 * d), right = u16(20 * d)},
@@ -1056,7 +1053,7 @@ layout :: proc(
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
-				sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
+				sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
 				childAlignment = {x = .Center, y = .Center},
 			},
 		},
@@ -1078,7 +1075,7 @@ layout :: proc(
 	) {
 		top_bar(view, textures, fx, d)
 		if clay.UI()(
-		{layout = {sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})}}},
+		{layout = {sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()}}},
 		) {
 			library_tabs := LIBRARY_TABS
 			library_labels := LIBRARY_TAB_LABELS
@@ -1112,8 +1109,8 @@ layout :: proc(
 				view.drag_active ? view.drop_target : -1,
 			)
 			_ = hover(clay.ID("sidebar_handle"), .Resize)
-			if clay.UI_WithId(clay.ID("sidebar_handle"))(
-			{layout = {sizing = {width = clay.SizingFixed(6 * d), height = clay.SizingGrow({})}}},
+			if clay.UI(clay.ID("sidebar_handle"))(
+			{layout = {sizing = {width = clay.SizingFixed(6 * d), height = clay.SizingGrow()}}},
 			) {}
 			detail_width := max(0, viewport_width - (sidebar_width + 6) * d)
 			queue_width: f32
@@ -1154,7 +1151,7 @@ layout :: proc(
 		}
 		// Breathing room between the content row and the player bar.
 		if clay.UI()(
-		{layout = {sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(8 * d)}}},
+		{layout = {sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(8 * d)}}},
 		) {}
 		player_bar(view, textures, fx, ui_state, viewport_width, d)
 		scrollbar("library_grid", "library_scrollbar", d)
