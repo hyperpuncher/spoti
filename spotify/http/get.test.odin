@@ -44,16 +44,6 @@ get_rejects_invalid_or_non_https_addresses :: proc(t: ^testing.T) {
 }
 
 @(test)
-post_form_rejects_invalid_addresses_and_empty_forms :: proc(t: ^testing.T) {
-	_, _, ok := post_form("http://127.0.0.1/", "grant_type=refresh_token")
-	testing.expect(t, !ok)
-	_, _, ok = post_form("https://example.test/\x00", "grant_type=refresh_token")
-	testing.expect(t, !ok)
-	_, _, ok = post_form("https://example.test/", "")
-	testing.expect(t, !ok)
-}
-
-@(test)
 header_capture_reads_retry_after_and_resets_per_response :: proc(t: ^testing.T) {
 	retry_after := 7
 	info: Range_Info

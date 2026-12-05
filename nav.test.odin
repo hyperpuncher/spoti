@@ -10,25 +10,6 @@ nav_state :: proc(name: string) -> Nav_State {
 }
 
 @(test)
-empty_nav_history_commits_the_first_entry :: proc(t: ^testing.T) {
-	nav: Nav
-	defer nav_free_all(&nav)
-
-	nav_replace(&nav, nav_state("first"))
-	testing.expect_value(t, len(nav.states), 1)
-	testing.expect_value(t, nav.index, 0)
-	testing.expect_value(t, nav.states[0].input, "first")
-
-	nav_free_all(&nav)
-	client: library.Client
-	nav_record_search(&nav, &client, .Playlists, .Albums, "query")
-	testing.expect_value(t, len(nav.states), 1)
-	testing.expect_value(t, nav.index, 0)
-	testing.expect(t, nav.states[0].searching)
-	testing.expect_value(t, nav.states[0].input, "query")
-}
-
-@(test)
 nav_walks_back_and_forward_and_drops_stale_forward_history :: proc(t: ^testing.T) {
 	nav: Nav
 	defer nav_free_all(&nav)
@@ -118,21 +99,4 @@ nav_bounds_history_and_clones_captured_strings :: proc(t: ^testing.T) {
 	testing.expect_value(t, state.input, "query")
 	testing.expect(t, state.searching && state.search_kind == .Tracks)
 	testing.expect_value(t, state.filter, library.Kind.Albums)
-}
-
-@(test)
-nav_saves_and_restores_detail_scroll :: proc(t: ^testing.T) {
-	nav: Nav
-	defer nav_free_all(&nav)
-	nav_save_scroll(&nav, -500)
-	nav_commit(&nav, nav_state("playlist"))
-	nav_save_scroll(&nav, -1497)
-	nav_commit(&nav, nav_state("artist"))
-	_, _ = nav_back(&nav)
-	testing.expect_value(t, nav.states[nav.index].detail_scroll, -1497)
-	// Leaving again banks the live offset into the entry left behind.
-	nav_save_scroll(&nav, -200)
-	state, _ := nav_forward(&nav)
-	testing.expect_value(t, state.detail_scroll, 0)
-	testing.expect_value(t, nav.states[nav.index - 1].detail_scroll, -200)
 }

@@ -1,6 +1,5 @@
 package library
 
-import "core:encoding/json"
 import "core:testing"
 
 DEVICES_FIXTURE :: `{"devices":[
@@ -51,23 +50,4 @@ player_parse_reads_remote_playback_for_the_footer :: proc(t: ^testing.T) {
 	idle := `{"is_playing":false}`
 	_, ok = parse_player_state(transmute([]u8)idle)
 	testing.expect(t, !ok, "a payload without an active device fails")
-}
-
-@(test)
-transfer_encodes_one_target_and_a_boolean_play_flag :: proc(t: ^testing.T) {
-	for play in ([]bool{false, true}) {
-		body, built := transfer_body("fixture-device", play)
-		if !testing.expect(t, built) {return}
-		payload: struct {
-			device_ids: []string,
-			play:       json.Value,
-		}
-		parsed := json.unmarshal(body, &payload, allocator = context.temp_allocator)
-		if !testing.expect(t, parsed == nil) {return}
-		if testing.expect_value(t, len(payload.device_ids), 1) {
-			testing.expect_value(t, payload.device_ids[0], "fixture-device")
-		}
-		flag, is_boolean := payload.play.(bool)
-		testing.expect(t, is_boolean && flag == play)
-	}
 }

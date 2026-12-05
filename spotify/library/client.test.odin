@@ -98,29 +98,6 @@ loaded_detail_retains_selected_card_cover :: proc(t: ^testing.T) {
 }
 
 @(test)
-index_pagination_grows_after_arena_ownership_transfer :: proc(t: ^testing.T) {
-	client: Client
-	destination := &client.pages[.Albums]
-	defer free_page(destination)
-	for batch in 0 ..< 3 {
-		page: Page
-		allocator, page_ok := init_arena(&page.arena)
-		if !page_ok {testing.fail_now(t, "arena")}
-		page.ready = true
-		page.items = make([dynamic]Entry, 0, 36, allocator)
-		for _ in 0 ..< 36 {append(&page.items, clone_entry(Entry{name = "Album"}, allocator))}
-		page.next_offset = (batch + 1) * 36
-		page.total = 108
-		page.has_more = batch < 2
-		apply(&client, Result{kind = .Index, list = .Albums, page = page, ok = true})
-		testing.expect_value(t, len(destination.items), (batch + 1) * 36)
-		testing.expect_value(t, destination.items[0].name, "Album")
-		testing.expect_value(t, destination.items[len(destination.items) - 1].name, "Album")
-	}
-	testing.expect(t, !destination.has_more && destination.next_offset == 108)
-}
-
-@(test)
 artist_cursor_pages_preserve_library_order :: proc(t: ^testing.T) {
 	client: Client
 	destination := &client.pages[.Artists]

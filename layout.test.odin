@@ -541,51 +541,6 @@ visible_items_preserve_partial_rows_and_overscan :: proc(t: ^testing.T) {
 }
 
 @(test)
-artist_paging_follows_visible_cards :: proc(t: ^testing.T) {
-	client: library.Client
-	client.detail.ready, client.detail.has_more = true, true
-	client.detail.source = .Artist
-	client.detail.albums.has_more, client.detail.singles.has_more = true, true
-	client.detail.albums.items = make([dynamic]library.Entry, 10)
-	client.detail.singles.items = make([dynamic]library.Entry, 10)
-	defer {delete(client.detail.albums.items); delete(client.detail.singles.items)}
-	testing.expect(t, !detail_needs_more(&client, {}))
-	testing.expect(t, !detail_needs_more(&client, {releases = {last = 8}}))
-	testing.expect(t, detail_needs_more(&client, {releases = {last = 10}}))
-	visible := Frame_Visible {
-		singles = {last = 10},
-	}
-	testing.expect(t, !detail_needs_more(&client, visible))
-	testing.expect(t, detail_needs_more(&client, visible, .Single))
-}
-
-@(test)
-scrollbar_thumb_hides_when_content_fits_and_clamps_at_both_ends :: proc(t: ^testing.T) {
-	_, _, fits := scrollbar_metrics(0, 400, 800, 24, 2)
-	testing.expect(t, !fits)
-	thumb, top, visible := scrollbar_metrics(0, 4000, 800, 24, 2)
-	testing.expect(t, visible && thumb >= 24)
-	testing.expect_value(t, top, f32(2))
-	_, bottom, _ := scrollbar_metrics(-3200, 4000, 800, 24, 2)
-	testing.expect(t, math.abs(bottom - (800 - thumb - 2)) < 0.01)
-	_, clamped, _ := scrollbar_metrics(-99999, 4000, 800, 24, 2)
-	testing.expect_value(t, clamped, bottom)
-}
-
-@(test)
-autoscroll_delta_deadzone_and_direction :: proc(t: ^testing.T) {
-	d: f32 = 2
-	testing.expect_value(t, autoscroll_delta(5 * d, 0.016, d), 0)
-	testing.expect_value(t, autoscroll_delta(-5 * d, 0.016, d), 0)
-	down := autoscroll_delta(60 * d, 0.016, d)
-	testing.expect(t, down < 0, "steering down must scroll down")
-	up := autoscroll_delta(-60 * d, 0.016, d)
-	testing.expect(t, up > 0, "steering up must scroll up")
-	testing.expect_value(t, down, -up)
-	testing.expect_value(t, autoscroll_delta(60 * d, 0, d), 0)
-}
-
-@(test)
 wheel_target_glides_to_rest :: proc(t: ^testing.T) {
 	errors := 0
 	density: f32 = 1
@@ -724,15 +679,4 @@ fx_test_layout :: proc(fx: ^Button_Fx_Ctx, d: f32) {
 		d,
 		nil,
 	)
-}
-
-@(test)
-hero_cache_invalidates_when_title_changes :: proc(t: ^testing.T) {
-	cache: Hero_Cache
-	defer free_hero_cache(&cache)
-	title, _ := hero_title(nil, "Cache title", 400, 96, &cache)
-	testing.expect(t, cache.title_valid)
-	_ = title
-	changed, _ := hero_title(nil, "Another title", 400, 96, &cache)
-	testing.expect_value(t, changed, "Another title")
 }

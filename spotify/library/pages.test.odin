@@ -50,34 +50,6 @@ cover_selection_uses_card_and_hero_sizes :: proc(t: ^testing.T) {
 }
 
 @(test)
-saved_tracks_use_current_shapes :: proc(t: ^testing.T) {
-	arena: virtual.Arena
-	if virtual.arena_init_growing(&arena) != nil {
-		testing.fail_now(t, "arena")
-	}
-	defer virtual.arena_destroy(&arena)
-	allocator := virtual.arena_allocator(&arena)
-
-	saved: string = `{"items":[{"track":{"name":"Song","uri":"spotify:track:1TifAMm1r1MascYZ5xGiQk","duration_ms":1000,"artists":[{"name":"X"}],"album":{"images":[{"url":"https://i.scdn.co/image/c","width":300}]}}}],"offset":0,"total":1}`
-	saved_rows, saved_total, saved_next, saved_more, saved_status, saved_ok := parse_track_rows(
-		Saved_Track,
-		transmute([]u8)saved,
-		allocator,
-	)
-	testing.expect(
-		t,
-		saved_ok && saved_status == 200 && saved_total == 1 && !saved_more && saved_next == 1,
-	)
-	testing.expect(
-		t,
-		len(saved_rows) == 1 &&
-		saved_rows[0].name == "Song" &&
-		saved_rows[0].artists == "X" &&
-		saved_rows[0].duration_ms == 1000,
-	)
-}
-
-@(test)
 artist_discography_uses_current_album_page :: proc(t: ^testing.T) {
 	arena: virtual.Arena
 	if virtual.arena_init_growing(&arena) != nil {

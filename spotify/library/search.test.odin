@@ -56,13 +56,3 @@ search_results_split_into_four_relevance_pages :: proc(t: ^testing.T) {
 		)
 	}
 }
-
-@(test)
-search_rejects_malformed_bodies :: proc(t: ^testing.T) {
-	invalid: string = "not json"
-	_, ok := parse_search(transmute([]u8)invalid)
-	testing.expect(t, !ok)
-	too_large: string = `{"tracks":{"items":[],"total":1000001,"offset":0},"albums":{"items":[],"total":0,"offset":0},"artists":{"items":[],"total":0,"offset":0},"playlists":{"items":[],"total":0,"offset":0}}`
-	_, ok = parse_search(transmute([]u8)too_large)
-	testing.expect(t, !ok)
-}

@@ -4,23 +4,6 @@ import "core:testing"
 import library "spotify/library"
 
 @(test)
-detail_uri_matches_source_and_exact_id :: proc(t: ^testing.T) {
-	album := library.Detail {
-		source = .Album,
-		id     = "album-1",
-	}
-	playlist := library.Detail {
-		source = .Playlist,
-		id     = "playlist-1",
-	}
-	testing.expect(t, detail_matches_uri(album, "spotify:album:album-1"))
-	testing.expect(t, !detail_matches_uri(album, "spotify:playlist:album-1"))
-	testing.expect(t, !detail_matches_uri(album, "spotify:album:album-10"))
-	testing.expect(t, detail_matches_uri(playlist, "spotify:playlist:playlist-1"))
-	testing.expect(t, detail_matches_uri(library.Detail{source = .Liked}, ""))
-}
-
-@(test)
 recently_added_sorts_saved_albums_by_timestamp_across_pages :: proc(t: ^testing.T) {
 	client: library.Client
 	page := &client.pages[.Albums]

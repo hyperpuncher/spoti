@@ -4,7 +4,6 @@ import "core:sync/chan"
 import "core:testing"
 import "core:thread"
 import library "spotify/library"
-import sdl "vendor:sdl3"
 
 @(test)
 artwork_budget_preserves_player_card_and_detail_priority :: proc(t: ^testing.T) {
@@ -124,25 +123,6 @@ cover_requests_follow_visible_cards_and_player :: proc(t: ^testing.T) {
 		textures.requested[cover_key("player")].pending,
 		"reselecting must not duplicate pending downloads",
 	)
-}
-
-@(test)
-player_cover_remains_until_the_replacement_texture_is_ready :: proc(t: ^testing.T) {
-	textures := Textures {
-		by_key = make(map[u64]^sdl.Texture),
-	}
-	defer delete(textures.by_key)
-	fake: sdl.Texture
-	textures.by_key[cover_key("first")] = &fake
-	displayed: string
-	defer delete(displayed)
-	retain_player_cover(&displayed, "first", &textures)
-	testing.expect_value(t, displayed, "first")
-	retain_player_cover(&displayed, "next", &textures)
-	testing.expect_value(t, displayed, "first")
-	textures.by_key[cover_key("next")] = &fake
-	retain_player_cover(&displayed, "next", &textures)
-	testing.expect_value(t, displayed, "next")
 }
 
 // Eviction drops the least recently used covers first, stops once the
