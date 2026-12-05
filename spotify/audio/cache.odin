@@ -31,6 +31,9 @@ Disk_Cache :: struct {
 }
 cache_mutex: sync.Mutex
 cache_active: map[string]int
+cache_tracked_dir: string
+cache_tracked_bytes: i64
+cache_tracked_valid: bool
 
 cache_protect :: proc(path: string) {
 	// This shared map outlives individual worker/test allocator scopes.
@@ -51,7 +54,14 @@ cache_unprotect :: proc(path: string) {
 		}
 		break
 	}
-	if len(cache_active) == 0 {delete(cache_active); cache_active = nil}
+	if len(cache_active) == 0 {
+		delete(cache_active)
+		cache_active = nil
+		delete(cache_tracked_dir)
+		cache_tracked_dir = ""
+		cache_tracked_bytes = 0
+		cache_tracked_valid = false
+	}
 }
 
 cache_payload_offset :: proc(total: int) -> int {
@@ -84,7 +94,11 @@ open_disk_cache :: proc(
 	file, err := os.open(cache.path, {.Read, .Write}, os.perm(0o600))
 	if err != nil {return cache}
 	valid := false
-	defer if !valid {os.close(file); _ = os.remove(cache.path)}
+	defer if !valid {
+		os.close(file)
+		_ = os.remove(cache.path)
+		cache_tracked_valid = false
+	}
 	header: [CACHE_HEADER_BYTES]u8
 	n, read_err := os.read_at(file, header[:], 0)
 	if read_err != nil || n != len(header) || string(header[:8]) != CACHE_MAGIC {return cache}
@@ -135,6 +149,12 @@ close_disk_cache :: proc(cache: ^Disk_Cache) {
 // Reserve logical file sizes, including partially filled files. Protected
 // readers/writers are never evicted; if they fill the budget, skip caching.
 cache_make_room :: proc(directory: string, limit, reserve: i64) -> bool {
+	context = runtime.default_context()
+	if cache_tracked_valid &&
+	   cache_tracked_dir == directory &&
+	   cache_tracked_bytes + reserve <= limit {
+		return true
+	}
 	entries, err := os.read_directory_by_path(directory, -1, context.allocator)
 	if err != nil {return false}
 	defer {
@@ -145,13 +165,19 @@ cache_make_room :: proc(directory: string, limit, reserve: i64) -> bool {
 	for entry in entries {
 		if entry.type == .Regular && strings.has_suffix(entry.name, ".audio") {total += entry.size}
 	}
+	if cache_tracked_dir != directory {
+		delete(cache_tracked_dir)
+		cache_tracked_dir = strings.clone(directory)
+	}
+	cache_tracked_bytes = total
+	cache_tracked_valid = true
 	if total + reserve <= limit {return true}
 	// Only order entries when eviction is actually needed.
 	slice.sort_by(entries, proc(a, b: os.File_Info) -> bool {
 		return time.diff(a.modification_time, b.modification_time) > 0
 	})
 	for entry in entries {
-		if total + reserve <= limit {return true}
+		if total + reserve <= limit {break}
 		if entry.type != .Regular || !strings.has_suffix(entry.name, ".audio") {continue}
 		// Match the spelling registered by open_disk_cache, not the scan's
 		// resolved directory path (macOS /var may become /private/var).
@@ -160,6 +186,7 @@ cache_make_room :: proc(directory: string, limit, reserve: i64) -> bool {
 		if path in cache_active {continue}
 		if os.remove(path) == nil {total -= entry.size}
 	}
+	cache_tracked_bytes = total
 	return total + reserve <= limit
 }
 
@@ -240,6 +267,9 @@ write_disk_range :: proc(cache: ^Disk_Cache, start, total: int, bytes: []u8) {
 			os.close(file)
 			_ = os.remove(cache.path)
 			return
+		}
+		if cache_tracked_valid && cache_tracked_dir == cache.directory {
+			cache_tracked_bytes += i64(payload + total)
 		}
 		cache.file, cache.total = file, total
 		cache.blocks = make([]u8, payload - CACHE_HEADER_BYTES)

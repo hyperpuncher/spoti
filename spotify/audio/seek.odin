@@ -6,6 +6,7 @@ import "core:c"
 import "core:crypto"
 import "core:fmt"
 import "core:math"
+import "core:simd"
 import "core:sync"
 import stb "vendor:stb/vorbis"
 
@@ -35,6 +36,7 @@ Seek_Stream :: struct {
 	file_id:                               [20]u8,
 	disk:                                  Disk_Cache,
 	fetch:                                 ^Fetch, // optional; blocks it is downloading are awaited
+	http_handle:                           rawptr, // reused across range fetches and seek probes
 }
 
 load_seek_range :: proc(s: ^Seek_Stream, start: int) -> bool {
@@ -67,10 +69,12 @@ load_seek_range :: proc(s: ^Seek_Stream, start: int) -> bool {
 	}
 	range := fmt.aprintf("%d-%d", start, end)
 	defer delete(range)
+	if s.http_handle == nil {s.http_handle = http.open_handle()}
 	info: http.Range_Info
 	bytes, status, ok := http.get(
 		s.url,
 		{range = range, limit = RANGE_SIZE, range_info = &info, cancel = s.cancel},
+		s.http_handle,
 	)
 	defer delete(bytes)
 	if !ok || status != 206 || (s.cancel != nil && sync.atomic_load(s.cancel)) {
@@ -136,9 +140,14 @@ reset_seek_input :: proc(s: ^Seek_Stream, position: int) {
 
 fill_seek_input :: proc(s: ^Seek_Stream) -> bool {
 	if s.input_count == len(s.input) {s.failed = true; return false}
-	copy(s.input, s.input[s.input_first:s.input_first + s.input_count])
-	s.input_first = 0
-	count := read_seek_bytes(s, s.input[s.input_count:min(s.input_count + 8192, len(s.input))])
+	tail := len(s.input) - (s.input_first + s.input_count)
+	if tail < 8192 {
+		copy(s.input, s.input[s.input_first:s.input_first + s.input_count])
+		s.input_first = 0
+		tail = len(s.input) - s.input_count
+	}
+	start := s.input_first + s.input_count
+	count := read_seek_bytes(s, s.input[start:start + min(8192, tail)])
 	if count < 0 {return false}
 	s.input_count += count
 	return count > 0
@@ -283,6 +292,8 @@ open_seek_stream :: proc(s: ^Seek_Stream) -> bool {
 
 close_seek_stream :: proc(s: ^Seek_Stream) {
 	if s.handle != nil {stb.close(s.handle); s.handle = nil}
+	http.close_handle(s.http_handle)
+	s.http_handle = nil
 	close_disk_cache(&s.disk)
 	crypto.zero_explicit(&s.key, size_of(s.key))
 	if len(s.cache) > 0 {crypto.zero_explicit(raw_data(s.cache), len(s.cache))}
@@ -354,13 +365,35 @@ read_seek_pcm :: proc(s: ^Seek_Stream, dst: []i16) -> (frames: int, ok: bool) {
 	for frames < len(dst) / 2 && s.pcm_position < s.total_frames {
 		if s.frame_first == s.frame_count && !read_seek_frame(s) {s.failed = true; return 0, false}
 		count := min(s.frame_count - s.frame_first, len(dst) / 2 - frames)
-		for i in 0 ..< count {
-			for channel in 0 ..< 2 {
-				sample := ([^]f32)(s.output[min(channel, s.channels - 1)])[s.frame_first + i]
-				dst[(frames + i) * 2 + channel] = i16(
-					clamp(math.round(sample * 32768), -32768, 32767),
-				)
+		left := ([^]f32)(s.output[0])[s.frame_first:s.frame_first + count]
+		right := ([^]f32)(s.output[min(1, s.channels - 1)])[s.frame_first:s.frame_first + count]
+		out := dst[frames * 2:]
+		scale := #simd[8]f32{32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768}
+		half := #simd[8]f32{0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5}
+		lo := #simd[8]f32{-32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768}
+		hi := #simd[8]f32{32767, 32767, 32767, 32767, 32767, 32767, 32767, 32767}
+		i := 0
+		for ; i + 8 <= count; i += 8 {
+			lv := simd.clamp(
+				simd.floor(simd.from_slice(#simd[8]f32, left[i:i + 8]) * scale + half),
+				lo,
+				hi,
+			)
+			rv := simd.clamp(
+				simd.floor(simd.from_slice(#simd[8]f32, right[i:i + 8]) * scale + half),
+				lo,
+				hi,
+			)
+			la := simd.to_array(cast(#simd[8]i16)(cast(#simd[8]i32)lv))
+			ra := simd.to_array(cast(#simd[8]i16)(cast(#simd[8]i32)rv))
+			for j in 0 ..< 8 {
+				out[(i + j) * 2 + 0] = la[j]
+				out[(i + j) * 2 + 1] = ra[j]
 			}
+		}
+		for ; i < count; i += 1 {
+			out[i * 2 + 0] = i16(clamp(math.round(left[i] * 32768), -32768, 32767))
+			out[i * 2 + 1] = i16(clamp(math.round(right[i] * 32768), -32768, 32767))
 		}
 		s.frame_first += count
 		s.pcm_position += count
