@@ -6,10 +6,14 @@
 // stop the app from opening.
 package main
 
+import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
+import "core:mem/virtual"
 import "core:os"
 import "core:strings"
+import "core:sync"
+import "core:thread"
 import connect "spotify/connect"
 import library "spotify/library"
 
@@ -197,7 +201,7 @@ prune_strings :: proc(list: ^[dynamic]string, cap: int) {
 }
 
 format_state :: proc(app_state: ^State, allocator := context.allocator) -> string {
-	data, err := json.marshal(app_state^, {pretty = true, use_enum_names = true}, allocator)
+	data, err := json.marshal(app_state^, {use_enum_names = true}, allocator)
 	if err != nil {return ""}
 	return string(data)
 }
@@ -308,4 +312,133 @@ save_state :: proc(app_state: ^State) {
 	} else {
 		os.remove(tmp)
 	}
+}
+
+State_Snapshot :: struct {
+	arena: ^virtual.Arena,
+	state: State,
+}
+
+free_state_snapshot :: proc(snap: ^State_Snapshot) {
+	context = runtime.default_context()
+	library.destroy_arena(&snap.arena)
+	snap^ = {}
+}
+
+clone_state_snapshot :: proc(src: ^State) -> (snap: State_Snapshot, ok: bool) {
+	context = runtime.default_context()
+	allocator, arena_ok := library.init_arena(&snap.arena)
+	if !arena_ok {return}
+	dst := src^
+	dst.connect_device = strings.clone(src.connect_device, allocator)
+	dst.last_collection = strings.clone(src.last_collection, allocator)
+	dst.last_name = strings.clone(src.last_name, allocator)
+	dst.pinned = make([dynamic]string, len(src.pinned), allocator)
+	for uri, i in src.pinned {dst.pinned[i] = strings.clone(uri, allocator)}
+	dst.recent = make([dynamic]string, len(src.recent), allocator)
+	for uri, i in src.recent {dst.recent[i] = strings.clone(uri, allocator)}
+	lp := &dst.last_played
+	lp.track = strings.clone(lp.track, allocator)
+	lp.title = strings.clone(lp.title, allocator)
+	lp.artist = strings.clone(lp.artist, allocator)
+	lp.cover = strings.clone(lp.cover, allocator)
+	lp.album = strings.clone(lp.album, allocator)
+	lp.album_uri = strings.clone(lp.album_uri, allocator)
+	lp.first_artist = strings.clone(lp.first_artist, allocator)
+	lp.artist_uri = strings.clone(lp.artist_uri, allocator)
+	lp.collection = strings.clone(lp.collection, allocator)
+	src_queue := src.last_played.queue
+	lp.queue = make([dynamic]Play_Item, len(src_queue), allocator)
+	for item, i in src_queue {
+		copy_item := item
+		copy_item.uri = strings.clone(item.uri, allocator)
+		copy_item.name = strings.clone(item.name, allocator)
+		copy_item.artist = strings.clone(item.artist, allocator)
+		copy_item.album = strings.clone(item.album, allocator)
+		copy_item.album_uri = strings.clone(item.album_uri, allocator)
+		copy_item.cover = strings.clone(item.cover, allocator)
+		if len(item.artist_links) > 0 {
+			copy_item.artist_links = make([]library.Artist_Link, len(item.artist_links), allocator)
+			for link, j in item.artist_links {
+				copy_item.artist_links[j] = {
+					name = strings.clone(link.name, allocator),
+					uri  = strings.clone(link.uri, allocator),
+				}
+			}
+		}
+		lp.queue[i] = copy_item
+	}
+	snap.state = dst
+	return snap, true
+}
+
+// Coalesced background state writer so large queue saves never stall UI frames.
+State_Saver :: struct {
+	mutex:       sync.Mutex,
+	cond:        sync.Cond,
+	pending:     State_Snapshot,
+	has_pending: bool,
+	stop:        bool,
+	worker:      ^thread.Thread,
+}
+
+state_saver_run :: proc(pointer: rawptr) {
+	context = runtime.default_context()
+	saver := (^State_Saver)(pointer)
+	for {
+		snap: State_Snapshot
+		sync.mutex_lock(&saver.mutex)
+		for !saver.has_pending && !saver.stop {
+			sync.cond_wait(&saver.cond, &saver.mutex)
+		}
+		if !saver.has_pending {
+			sync.mutex_unlock(&saver.mutex)
+			return
+		}
+		snap = saver.pending
+		saver.pending = {}
+		saver.has_pending = false
+		sync.mutex_unlock(&saver.mutex)
+		save_state(&snap.state)
+		free_state_snapshot(&snap)
+		free_all(context.temp_allocator)
+	}
+}
+
+state_saver_start :: proc(saver: ^State_Saver) {
+	if saver.worker != nil {return}
+	saver.stop = false
+	saver.worker = thread.create_and_start_with_data(saver, state_saver_run)
+}
+
+state_saver_queue :: proc(saver: ^State_Saver, view: ^State) {
+	if saver.worker == nil {
+		save_state(view)
+		return
+	}
+	snap, ok := clone_state_snapshot(view)
+	if !ok {
+		save_state(view)
+		return
+	}
+	old: State_Snapshot
+	sync.mutex_lock(&saver.mutex)
+	if saver.has_pending {old = saver.pending}
+	saver.pending = snap
+	saver.has_pending = true
+	sync.cond_signal(&saver.cond)
+	sync.mutex_unlock(&saver.mutex)
+	free_state_snapshot(&old)
+}
+
+state_saver_stop :: proc(saver: ^State_Saver) {
+	if saver.worker == nil {return}
+	sync.mutex_lock(&saver.mutex)
+	saver.stop = true
+	sync.cond_signal(&saver.cond)
+	sync.mutex_unlock(&saver.mutex)
+	thread.destroy(saver.worker)
+	saver.worker = nil
+	free_state_snapshot(&saver.pending)
+	saver.has_pending = false
 }

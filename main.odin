@@ -490,6 +490,7 @@ App :: struct {
 	connect_load_pending:   bool, // publish the first active state for an accepted load
 	connect_repeat_context: bool,
 	app_state:              State,
+	state_saver:            State_Saver,
 	filter:                 library.Kind,
 	sidebar_width:          f32,
 	state_dirty:            bool,
@@ -650,6 +651,7 @@ main :: proc() {
 	if WAKE_EVENT != 0 {library_client.wake = wake_app}
 	oauth.set_prompt_handler(prompt_arrived)
 	app_state = load_state()
+	state_saver_start(&state_saver)
 	http.web_api_defer_until(time.from_nanoseconds(app_state.web_api_resume_ns))
 	if app_state.connect_device == "" {
 		app_state.connect_device = connect.new_id()
@@ -695,6 +697,7 @@ main :: proc() {
 		// A request can receive its retry deadline while the worker shuts down.
 		final_frame: Frame
 		app_persist(&app, &final_frame)
+		state_saver_stop(&state_saver)
 		connect.stop(&connect_client)
 		connect.free_snapshot(&connect_snapshot)
 		session.clear_authorization()
@@ -1581,10 +1584,10 @@ app_persist :: proc(app: ^App, frame: ^Frame) {
 	}
 	if state_dirty {
 		state_dirty = false
-		// Borrow the live queue for this synchronous save; playback remains its owner.
+		// Snapshot into an arena and write off the UI thread.
 		view := app_state
 		view.last_played.queue = play_queue
-		save_state(&view)
+		state_saver_queue(&state_saver, &view)
 	}
 	if clicked {first_frame = true}
 }
