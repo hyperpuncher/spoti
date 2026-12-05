@@ -1,4 +1,3 @@
-#+feature using-stmt
 package main
 
 import "core:hash"
@@ -70,61 +69,61 @@ app_connect_active :: proc(app: ^App) -> bool {
 }
 
 app_connect_publish :: proc(app: ^App) {
-	using app
-	if connect_client.worker == nil {return}
-	if stage == .Failed {connect_load_pending = false}
+	if app.connect_client.worker == nil {return}
+	if app.stage == .Failed {app.connect_load_pending = false}
 	now := sdl.GetTicksNS()
 	active := app_connect_active(app)
 	snapshot := connect.Snapshot {
-		uri            = active ? selected : "",
-		context_uri    = active ? queue_detail : "",
+		uri            = active ? app.selected : "",
+		context_uri    = active ? app.queue_detail : "",
 		active         = active,
-		position       = displayed_ms,
-		duration       = duration_ms,
-		playing        = stage == .Playing,
-		paused         = stage == .Paused || stage == .Ended,
-		buffering      = stage == .Signing_In || stage == .Buffering,
-		volume         = volume,
-		shuffle        = shuffle,
-		repeat_context = connect_repeat_context,
-		repeat_track   = repeat,
+		position       = app.displayed_ms,
+		duration       = app.duration_ms,
+		playing        = app.stage == .Playing,
+		paused         = app.stage == .Paused || app.stage == .Ended,
+		buffering      = app.stage == .Signing_In || app.stage == .Buffering,
+		volume         = app.volume,
+		shuffle        = app.shuffle,
+		repeat_context = app.connect_repeat_context,
+		repeat_track   = app.repeat,
 	}
 	queue_window: []Play_Item
-	if active && play_index >= 0 && play_index < len(play_queue) {
-		first := max(0, play_index - connect.MAX_TRACKS / 2)
-		last := min(len(play_queue), first + connect.MAX_TRACKS)
+	if active && app.play_index >= 0 && app.play_index < len(app.play_queue) {
+		first := max(0, app.play_index - connect.MAX_TRACKS / 2)
+		last := min(len(app.play_queue), first + connect.MAX_TRACKS)
 		first = max(0, last - connect.MAX_TRACKS)
-		snapshot.index = play_index - first
-		queue_window = play_queue[first:last]
+		snapshot.index = app.play_index - first
+		queue_window = app.play_queue[first:last]
 		snapshot.queue_revision = connect_queue_revision(queue_window)
 	}
-	expected := connect_snapshot.position
-	if connect_snapshot.playing {
-		expected += int((now - connect_published_at) / 1_000_000)
+	expected := app.connect_snapshot.position
+	if app.connect_snapshot.playing {
+		expected += int((now - app.connect_published_at) / 1_000_000)
 	}
 	// A phone waits for a fresh active state after its load, even if the
 	// track and position match the last published state.
-	publish_load := connect_load_pending && active
+	publish_load := app.connect_load_pending && active
 	if !publish_load &&
-	   connect_state_equal(connect_snapshot, snapshot) &&
-	   abs(displayed_ms - expected) <= CONNECT_POSITION_DRIFT_MS {
-		connect_settle_at = 0
+	   connect_state_equal(app.connect_snapshot, snapshot) &&
+	   abs(app.displayed_ms - expected) <= CONNECT_POSITION_DRIFT_MS {
+		app.connect_settle_at = 0
 		return
 	}
-	if key := connect_state_key(snapshot); key != connect_settle_key || connect_settle_at == 0 {
-		connect_settle_key = key
-		connect_settle_at = now + CONNECT_SETTLE_NS
+	if key := connect_state_key(snapshot);
+	   key != app.connect_settle_key || app.connect_settle_at == 0 {
+		app.connect_settle_key = key
+		app.connect_settle_at = now + CONNECT_SETTLE_NS
 	}
-	if !publish_load && now < connect_settle_at {return}
+	if !publish_load && now < app.connect_settle_at {return}
 	snapshot.tracks = make([dynamic]string, len(queue_window), context.temp_allocator)
 	for item, index in queue_window {snapshot.tracks[index] = item.uri}
-	if !connect.publish(&connect_client, snapshot) {return}
-	if publish_load {connect_load_pending = false}
-	connect.free_snapshot(&connect_snapshot)
-	connect_snapshot = snapshot
-	connect_snapshot.uri = strings.clone(snapshot.uri)
-	connect_snapshot.context_uri = strings.clone(snapshot.context_uri)
-	connect_snapshot.tracks = nil
-	connect_published_at = now
-	connect_settle_at = 0
+	if !connect.publish(&app.connect_client, snapshot) {return}
+	if publish_load {app.connect_load_pending = false}
+	connect.free_snapshot(&app.connect_snapshot)
+	app.connect_snapshot = snapshot
+	app.connect_snapshot.uri = strings.clone(snapshot.uri)
+	app.connect_snapshot.context_uri = strings.clone(snapshot.context_uri)
+	app.connect_snapshot.tracks = nil
+	app.connect_published_at = now
+	app.connect_settle_at = 0
 }
