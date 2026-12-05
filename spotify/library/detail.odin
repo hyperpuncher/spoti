@@ -66,7 +66,7 @@ Track_Row :: struct {
 }
 
 Detail :: struct {
-	arena:             virtual.Arena,
+	arena:             ^virtual.Arena,
 	ready:             bool,
 	header_pending:    bool, // header metadata is incomplete; do not choose its layout yet
 	liked:             bool, // in the account library; hero heart state
@@ -118,18 +118,13 @@ album_group_param :: proc(group: Album_Group) -> string {
 }
 
 free_detail :: proc(detail: ^Detail) {
-	virtual.arena_destroy(&detail.arena)
+	destroy_arena(&detail.arena)
 	detail^ = {}
 }
 
-// Transferring the arena does not update allocator pointers inside its arrays.
 move_detail :: proc(destination, source: ^Detail) {
 	free_detail(destination)
 	destination^ = source^
-	allocator := virtual.arena_allocator(&destination.arena)
-	destination.rows.allocator = allocator
-	destination.albums.items.allocator = allocator
-	destination.singles.items.allocator = allocator
 	source^ = {}
 }
 
@@ -220,9 +215,9 @@ fetch_detail :: proc(
 	status: int,
 	ok: bool,
 ) {
-	if virtual.arena_init_growing(&detail.arena) != nil {return {}, 0, false}
+	allocator, arena_ok := init_arena(&detail.arena)
+	if !arena_ok {return {}, 0, false}
 	detail.ready = true
-	allocator := virtual.arena_allocator(&detail.arena)
 	detail.source = source
 	switch source {
 	case .Radio:

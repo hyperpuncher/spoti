@@ -35,7 +35,7 @@ sort_library_page :: proc(page: ^library.Page, kind: library.Kind, app_state: ^S
 		return a.source_rank < b.source_rank
 	}
 	if slice.is_sorted_by(rated, less) {return}
-	slice.stable_sort_by(rated, less)
+	slice.sort_by(rated, less)
 	indices := make([]int, len(rated), context.temp_allocator)
 	for entry, index in rated {indices[index] = entry.index}
 	slice.sort_from_permutation_indices(page.items[:], indices)

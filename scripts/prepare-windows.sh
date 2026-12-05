@@ -18,8 +18,8 @@ fetch_sdl() (
 	# Git Bash's GNU tar cannot read ZIP files. Use Windows' libarchive tar.
 	"$(cygpath -u -S)/tar.exe" -xf "$zip" -C build/deps
 )
-fetch_sdl SDL3-3.4.18 https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-devel-3.4.18-VC.zip
-fetch_sdl SDL3_image-3.4.8 https://github.com/libsdl-org/SDL_image/releases/download/release-3.4.8/SDL3_image-devel-3.4.8-VC.zip
+fetch_sdl SDL3-3.4.20 https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-devel-3.4.20-VC.zip
+fetch_sdl SDL3_image-3.4.10 https://github.com/libsdl-org/SDL_image/releases/download/release-3.4.10/SDL3_image-devel-3.4.10-VC.zip
 
 if [ ! -f build/app.res ] || [ packaging/windows/app.rc -nt build/app.res ] ||
 	[ assets/app/icon.ico -nt build/app.res ]; then

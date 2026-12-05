@@ -149,10 +149,11 @@ release_feed_save_updates_only_after_confirmation :: proc(t: ^testing.T) {
 	testing.expect(t, toggle_like(&client, .Album, second, true))
 	defer free_release_feed(&client.release_feed)
 	page := &client.pages[.Albums]
-	if !testing.expect(t, virtual.arena_init_growing(&page.arena) == nil) {return}
+	page_allocator, page_ok := init_arena(&page.arena)
+	if !testing.expect(t, page_ok) {return}
 	defer free_page(page)
 	page.ready = true
-	page.items = make([dynamic]Entry, virtual.arena_allocator(&page.arena))
+	page.items = make([dynamic]Entry, page_allocator)
 	merge_new_releases(
 		&client.release_feed,
 		[]New_Release {

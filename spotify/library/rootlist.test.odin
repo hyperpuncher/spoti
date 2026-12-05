@@ -2,7 +2,6 @@ package library
 
 import ap "../ap"
 import oauth "../oauth"
-import "core:mem/virtual"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -22,8 +21,8 @@ initial_session_list_reaches_the_library_without_freeing_its_account_early :: pr
 		ok: bool,
 	) {
 		if account != "fixture" {return}
-		if virtual.arena_init_growing(&page.arena) != nil {return}
-		allocator := virtual.arena_allocator(&page.arena)
+		allocator, arena_ok := init_arena(&page.arena)
+		if !arena_ok {return}
 		page.ready = true
 		page.account = strings.clone(account, allocator)
 		page.items = make([dynamic]Entry, 1, 1, allocator)

@@ -5,7 +5,6 @@ package library
 import ap "../ap"
 import "core:encoding/hex"
 import "core:fmt"
-import "core:mem/virtual"
 import "core:net"
 import "core:strings"
 
@@ -63,7 +62,8 @@ fetch_rootlist :: proc(
 parse_rootlist :: proc(body: []u8, account: string, offset: int) -> (result: Page, ok: bool) {
 	page: Page
 	if offset < 0 || offset > 1_000_000 {return}
-	if virtual.arena_init_growing(&page.arena) != nil {return}
+	allocator, arena_ok := init_arena(&page.arena)
+	if !arena_ok {return}
 	defer if !ok {free_page(&page)}
 	contents, found, valid := ap.get_bytes(body, 5)
 	if !found || !valid {return}
@@ -91,7 +91,6 @@ parse_rootlist :: proc(body: []u8, account: string, offset: int) -> (result: Pag
 		if len(items) > ROOTLIST_PAGE_SIZE || len(metadata) > ROOTLIST_PAGE_SIZE {return}
 	}
 	if len(items) != len(metadata) || truncated != 0 && len(items) == 0 {return}
-	allocator := virtual.arena_allocator(&page.arena)
 	page.items = make([dynamic]Entry, 0, len(items), allocator)
 	for item, index in items {
 		uri, has_uri, uri_valid := ap.get_bytes(item, 1)

@@ -10,9 +10,9 @@ keys_match_hmac_sha1_reference :: proc(t: ^testing.T) {
 	wire: string =
 		"00040000003d520e5000a00100f00108c002e2ca9c3bf0010092030a52085203010203a00101e20310000102030405060708090a0b0c0d0e0fb204011e" +
 		"00000033522f520f520d5203010203a00101f20102aabba20100f20100c202025200920310000102030405060708090a0b0c0d0e0f"
-	transcript, ok := hex.decode(transmute([]u8)wire)
+	transcript, err := hex.decode(transmute([]u8)wire)
 	defer delete(transcript)
-	testing.expect(t, ok)
+	testing.expect(t, err == nil)
 	keys, valid := derive_keys([]u8{1, 2, 3, 4}, transcript)
 	testing.expect(t, valid)
 	// Independent HMAC-SHA1 reference (node:crypto), not the Odin implementation.

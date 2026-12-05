@@ -90,7 +90,8 @@ artist_overview_keeps_banner_listeners_and_playable_counts :: proc(t: ^testing.T
 	detail := Detail {
 		id = "fixture",
 	}
-	if !testing.expect(t, virtual.arena_init_growing(&detail.arena) == nil) {return}
+	_, arena_ok := init_arena(&detail.arena)
+	if !testing.expect(t, arena_ok) {return}
 	defer free_detail(&detail)
 	body := `{"data":{"artistUnion":{"uri":"spotify:artist:fixture","profile":{"name":"Artist"},"visuals":{"headerImage":{"sources":[{"url":"https://i.scdn.co/image/banner","width":2660,"height":1140}]}},"stats":{"monthlyListeners":17600000},"discography":{"topTracks":{"items":[{"track":{"uri":"spotify:track:0000000000000000000001","name":"Hit","contentRating":{"label":"EXPLICIT"},"playcount":"563387486","duration":{"totalMilliseconds":142000},"playability":{"playable":true},"artists":{"items":[{"uri":"spotify:artist:fixture","profile":{"name":"Artist"}}]}}},{"track":{"uri":"spotify:track:0000000000000000000002","name":"Unavailable","playability":{"playable":false}}}]}}}}}`
 	if !testing.expect(t, parse_artist_overview(transmute([]u8)body, &detail)) {return}

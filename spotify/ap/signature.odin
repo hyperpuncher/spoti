@@ -21,8 +21,8 @@ verify_server_signature :: proc(challenge: Challenge) -> bool {
 		return false
 	}
 	key_text: string = SERVER_KEY_HEX
-	modulus, ok := hex.decode(transmute([]u8)key_text)
-	if !ok {return false}
+	modulus, err := hex.decode(transmute([]u8)key_text)
+	if err != nil {return false}
 	defer delete(modulus)
 	public_key: rsa.Public_Key
 	if !rsa.public_key_set_bytes(&public_key, modulus, []u8{1, 0, 1}) {

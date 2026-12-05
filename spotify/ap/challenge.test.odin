@@ -8,9 +8,9 @@ import "core:testing"
 response_extracts_untrusted_challenge :: proc(t: ^testing.T) {
 	// Generated with protoc --encode=APResponseMessage from keyexchange.proto.
 	fixture: string = "522f520f520d5203010203a00101f20102aabba20100f20100c202025200920310000102030405060708090a0b0c0d0e0f"
-	data, ok := hex.decode(transmute([]u8)fixture)
+	data, err := hex.decode(transmute([]u8)fixture)
 	defer delete(data)
-	testing.expect(t, ok)
+	testing.expect(t, err == nil)
 
 	packet := frame_plaintext(data, false)
 	defer delete(packet)
@@ -57,9 +57,9 @@ response_rejects_malformed_and_distinguishes_errors :: proc(t: ^testing.T) {
 	testing.expect(t, kind == .Invalid)
 
 	fixture: string = "522f520f520d5203010203a00101f20102aabba20100f20100c202025200920310000102030405060708090a0b0c0d0e0f"
-	data, ok := hex.decode(transmute([]u8)fixture)
+	data, err := hex.decode(transmute([]u8)fixture)
 	defer delete(data)
-	testing.expect(t, ok)
+	testing.expect(t, err == nil)
 	data[11] = 0xa2 // signature key field must be a varint, not bytes
 	_, kind = parse_response(data)
 	testing.expect(t, kind == .Invalid)

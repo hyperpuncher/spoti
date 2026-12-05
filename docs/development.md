@@ -2,7 +2,7 @@
 
 ## dependencies
 
-install Odin `dev-2026-10` or newer, `just`, and the platform build tools.
+install Odin `dev-2026-12` or newer, `just`, and the platform build tools.
 Linux also needs a C compiler and `pkg-config`.
 the primary Geist fonts are included in `assets/fonts`. on Linux, install
 pango 1.56 or newer, Cairo, and the Noto script, symbol, and CJK font packages

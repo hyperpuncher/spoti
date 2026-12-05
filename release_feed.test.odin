@@ -1,6 +1,5 @@
 package main
 
-import "core:mem/virtual"
 import "core:sync/chan"
 import "core:testing"
 import "core:thread"
@@ -187,11 +186,9 @@ release_play_loads_rows_without_leaving_the_feed :: proc(t: ^testing.T) {
 	defer library.free_request(request)
 	testing.expect_value(t, request.source, library.Source.Album)
 	testing.expect_value(t, request.id, "AAAAAAAAAAAAAAAAAAAAAA")
-	client.detail.rows = make(
-		[dynamic]library.Track_Row,
-		1,
-		virtual.arena_allocator(&client.detail.arena),
-	)
+	detail_allocator, detail_ok := library.init_arena(&client.detail.arena)
+	if !testing.expect(t, detail_ok) {return}
+	client.detail.rows = make([dynamic]library.Track_Row, 1, detail_allocator)
 	client.detail.rows[0].uri = "spotify:track:BBBBBBBBBBBBBBBBBBBBBB"
 	testing.expect(t, detail_rows_ready(&client))
 	testing.expect(t, !detail_play_enabled(&client), "the hidden hero must stay inactive")

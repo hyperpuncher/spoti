@@ -2,10 +2,10 @@ set windows-shell := ["bash", "-euc"]
 # Git Bash must not rewrite native compiler and linker switches as file paths.
 export MSYS_NO_PATHCONV := "1"
 
-vet_flags := "-vet -vet-cast -vet-style -vet-semicolon -vet-tabs"
+vet_flags := "-vet -vet-cast -vet-style -vet-semicolon -vet-tabs -vet-atomic-access"
 # Native library paths. macOS uses Homebrew curl for WebSockets; Windows
 # links SDL's dev bundles from build/deps. SPOTI_LINKER_FLAGS overrides these.
-linker_flags := env_var_or_default("SPOTI_LINKER_FLAGS", if os() == "macos" { "-L$(brew --prefix curl)/lib -L$(brew --prefix)/lib" } else if os() == "windows" { "/LIBPATH:build/deps/SDL3-3.4.18/lib/x64 /LIBPATH:build/deps/SDL3_image-3.4.8/lib/x64" } else { "" })
+linker_flags := env_var_or_default("SPOTI_LINKER_FLAGS", if os() == "macos" { "-L$(brew --prefix curl)/lib -L$(brew --prefix)/lib" } else if os() == "windows" { "/LIBPATH:build/deps/SDL3-3.4.20/lib/x64 /LIBPATH:build/deps/SDL3_image-3.4.10/lib/x64" } else { "" })
 curl_flags := if linker_flags == "" { "" } else { '-extra-linker-flags:"' + linker_flags + '"' }
 binary := if os() == "windows" { "build/spoti.exe" } else { "build/spoti" }
 # Dev-only affordances such as the on-screen fps counter. Release builds
@@ -39,10 +39,7 @@ fmt:
 	shfmt -w scripts packaging
 
 check: _prepare
-	odin check . {{vet_flags}} -vet-packages={{project_packages}}
-	odin check cmd/ap_probe {{vet_flags}}
-	odin check cmd/ap_login {{vet_flags}}
-	odin check cmd/logout {{vet_flags}}
+	odin check . cmd/ap_probe cmd/ap_login cmd/logout -workspace {{vet_flags}} -vet-packages={{project_packages}}
 
 # Packages build and run in parallel; output stays per package. Clay and
 # SDL font state are process-global, so the root and ui packages run their

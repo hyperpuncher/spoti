@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  ODIN_RELEASE: dev-2026-10
+  ODIN_RELEASE: dev-2026-12
 
 jobs:
   linux:
@@ -110,7 +110,7 @@ jobs:
         shell: bash
     env:
       MSYS_NO_PATHCONV: "1"
-      SPOTI_LINKER_FLAGS: /LIBPATH:build/deps/SDL3-3.4.18/lib/x64 /LIBPATH:build/deps/SDL3_image-3.4.8/lib/x64
+      SPOTI_LINKER_FLAGS: /LIBPATH:build/deps/SDL3-3.4.20/lib/x64 /LIBPATH:build/deps/SDL3_image-3.4.10/lib/x64
     steps:
       - uses: actions/checkout@v7
         with:
@@ -139,7 +139,7 @@ jobs:
       - name: prepare native dependencies
         run: |
           just _prepare
-          for directory in build/deps/SDL3-3.4.18/lib/x64 build/deps/SDL3_image-3.4.8/lib/x64 build/deps/SDL3_image-3.4.8/lib/x64/optional; do
+          for directory in build/deps/SDL3-3.4.20/lib/x64 build/deps/SDL3_image-3.4.10/lib/x64 build/deps/SDL3_image-3.4.10/lib/x64/optional; do
             cygpath -w "$PWD/$directory" >> "$GITHUB_PATH"
           done
       - name: test native text, HTTP, audio, and image codecs

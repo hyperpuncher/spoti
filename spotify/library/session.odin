@@ -5,7 +5,6 @@ import oauth "../oauth"
 import session "../session"
 import "base:runtime"
 import "core:encoding/json"
-import "core:mem/virtual"
 import "core:sync"
 
 PLAYLIST_AUTH_REQUIRED :: -3
@@ -90,10 +89,12 @@ read_artist_overview :: proc(
 	country := ""
 	if code != {} {country = string(code[:])}
 	if fetch_artist_overview(tokens.access, detail, country, reuse, &client.cancel) {return}
+	allocator, arena_ok := init_arena(&detail.arena)
+	if !arena_ok {return}
 	rows, _, ok := fetch_artist_top_tracks(
 		tokens.access,
 		detail.id,
-		virtual.arena_allocator(&detail.arena),
+		allocator,
 		reuse,
 		country = country,
 	)

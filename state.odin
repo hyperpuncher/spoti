@@ -91,7 +91,13 @@ sort_name :: proc(sort: Sort) -> string {
 parse_state :: proc(data: string, allocator := context.allocator) -> State {
 	// Defaults first, so missing keys behave like the old absent lines.
 	loaded := default_state()
-	if json.unmarshal_string(data, &loaded, allocator = allocator) != nil {
+	if err := json.unmarshal_string(data, &loaded, allocator = allocator); err != nil {
+		#partial switch e in err {
+		case json.Unsupported_Type_Error:
+			delete(e.field, allocator)
+		case json.Unknown_Field_Error:
+			delete(e.field, allocator)
+		}
 		free_state(&loaded)
 		return default_state()
 	}

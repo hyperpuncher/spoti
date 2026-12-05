@@ -1,7 +1,6 @@
 package library
 
 import oauth "../oauth"
-import "core:mem/virtual"
 import "core:strings"
 import "core:sync/chan"
 import "core:testing"
@@ -11,8 +10,8 @@ import "core:time"
 @(test)
 loaded_detail_retains_selected_card_cover :: proc(t: ^testing.T) {
 	client: Client
-	if virtual.arena_init_growing(&client.detail.arena) != nil {testing.fail_now(t, "arena")}
-	preview_allocator := virtual.arena_allocator(&client.detail.arena)
+	preview_allocator, preview_ok := init_arena(&client.detail.arena)
+	if !preview_ok {testing.fail_now(t, "arena")}
 	client.detail.image_preview = strings.clone("https://i.scdn.co/image/card", preview_allocator)
 	client.detail.header_pending = true
 	client.detail_request_id = strings.clone("album")
@@ -24,8 +23,8 @@ loaded_detail_retains_selected_card_cover :: proc(t: ^testing.T) {
 	}
 
 	incoming: Detail
-	if virtual.arena_init_growing(&incoming.arena) != nil {testing.fail_now(t, "arena")}
-	allocator := virtual.arena_allocator(&incoming.arena)
+	allocator, incoming_ok := init_arena(&incoming.arena)
+	if !incoming_ok {testing.fail_now(t, "arena")}
 	incoming.ready = true
 	incoming.id = strings.clone("album", allocator)
 	incoming.source = .Album
@@ -61,8 +60,8 @@ loaded_detail_retains_selected_card_cover :: proc(t: ^testing.T) {
 		id     = strings.clone("album"),
 		ok     = true,
 	}
-	if virtual.arena_init_growing(&more.rows_arena) != nil {testing.fail_now(t, "arena")}
-	more_allocator := virtual.arena_allocator(&more.rows_arena)
+	more_allocator, more_ok := init_arena(&more.rows_arena)
+	if !more_ok {testing.fail_now(t, "arena")}
 	more.rows = make([dynamic]Track_Row, 0, 1, more_allocator)
 	append(&more.rows, clone_row(Track_Row{name = "Second"}, more_allocator))
 	apply(&client, more)
@@ -78,8 +77,8 @@ loaded_detail_retains_selected_card_cover :: proc(t: ^testing.T) {
 		id     = strings.clone("album"),
 		ok     = true,
 	}
-	if virtual.arena_init_growing(&stale.rows_arena) != nil {testing.fail_now(t, "arena")}
-	stale_allocator := virtual.arena_allocator(&stale.rows_arena)
+	stale_allocator, stale_ok := init_arena(&stale.rows_arena)
+	if !stale_ok {testing.fail_now(t, "arena")}
 	stale.rows = make([dynamic]Track_Row, 0, 1, stale_allocator)
 	append(&stale.rows, clone_row(Track_Row{name = "Wrong source"}, stale_allocator))
 	apply(&client, stale)
@@ -87,9 +86,11 @@ loaded_detail_retains_selected_card_cover :: proc(t: ^testing.T) {
 	testing.expect(t, client.detail_loading)
 
 	// Discography arrays must also grow through the moved detail's arena.
+	album_allocator, album_ok := init_arena(&client.detail.arena)
+	if !album_ok {testing.fail_now(t, "arena")}
 	append(
 		&client.detail.albums.items,
-		clone_entry(Entry{name = "Second release"}, virtual.arena_allocator(&client.detail.arena)),
+		clone_entry(Entry{name = "Second release"}, album_allocator),
 	)
 	testing.expect_value(t, len(client.detail.albums.items), 2)
 	testing.expect_value(t, client.detail.albums.items[0].name, "First release")
@@ -103,8 +104,8 @@ index_pagination_grows_after_arena_ownership_transfer :: proc(t: ^testing.T) {
 	defer free_page(destination)
 	for batch in 0 ..< 3 {
 		page: Page
-		if virtual.arena_init_growing(&page.arena) != nil {testing.fail_now(t, "arena")}
-		allocator := virtual.arena_allocator(&page.arena)
+		allocator, page_ok := init_arena(&page.arena)
+		if !page_ok {testing.fail_now(t, "arena")}
 		page.ready = true
 		page.items = make([dynamic]Entry, 0, 36, allocator)
 		for _ in 0 ..< 36 {append(&page.items, clone_entry(Entry{name = "Album"}, allocator))}
@@ -141,8 +142,8 @@ artist_cursor_pages_preserve_library_order :: proc(t: ^testing.T) {
 @(test)
 discography_selection_clones_metadata_before_releasing_detail :: proc(t: ^testing.T) {
 	client: Client
-	if virtual.arena_init_growing(&client.detail.arena) != nil {testing.fail_now(t, "arena")}
-	allocator := virtual.arena_allocator(&client.detail.arena)
+	allocator, arena_ok := init_arena(&client.detail.arena)
+	if !arena_ok {testing.fail_now(t, "arena")}
 	entry := clone_entry(
 		Entry {
 			name = "Release",
@@ -216,20 +217,18 @@ discography_selection_clones_metadata_before_releasing_detail :: proc(t: ^testin
 @(test)
 like_toggle_syncs_sidebar_membership :: proc(t: ^testing.T) {
 	client: Client
-	if virtual.arena_init_growing(&client.pages[.Albums].arena) != nil {
-		testing.fail_now(t, "arena")
-	}
+	page_allocator, page_ok := init_arena(&client.pages[.Albums].arena)
+	if !page_ok {testing.fail_now(t, "arena")}
 	defer free_page(&client.pages[.Albums])
-	page_allocator := virtual.arena_allocator(&client.pages[.Albums].arena)
 	client.pages[.Albums].items = make([dynamic]Entry, 0, 2, page_allocator)
 	append(
 		&client.pages[.Albums].items,
 		Entry{uri = strings.clone("spotify:album:gone", page_allocator)},
 	)
 	client.pages[.Albums].total = 1
-	if virtual.arena_init_growing(&client.detail.arena) != nil {testing.fail_now(t, "arena")}
+	detail_allocator, detail_ok := init_arena(&client.detail.arena)
+	if !detail_ok {testing.fail_now(t, "arena")}
 	defer free_detail(&client.detail)
-	detail_allocator := virtual.arena_allocator(&client.detail.arena)
 	client.detail.source = .Album
 	client.detail.id = strings.clone("fresh", detail_allocator)
 	client.detail.name = strings.clone("Fresh Album", detail_allocator)
@@ -381,8 +380,8 @@ detail_buffer_replays_last_page_without_requests :: proc(t: ^testing.T) {
 	}
 	make_rows := proc(id, name: string, total: int) -> Detail {
 		detail: Detail
-		if virtual.arena_init_growing(&detail.arena) != nil {return {}}
-		allocator := virtual.arena_allocator(&detail.arena)
+		allocator, arena_ok := init_arena(&detail.arena)
+		if !arena_ok {return {}}
 		detail.ready = true
 		detail.source = .Playlist
 		detail.id = strings.clone(id, allocator)

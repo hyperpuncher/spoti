@@ -8,11 +8,9 @@ import http "../http"
 import oauth "../oauth"
 import session "../session"
 import "base:runtime"
-import "core:bytes"
-import gzip "core:compress/gzip"
+import deflate "core:compress/deflate"
 import "core:crypto"
 import "core:encoding/base64"
-import "core:encoding/endian"
 import "core:encoding/hex"
 import "core:encoding/json"
 import "core:fmt"
@@ -200,20 +198,15 @@ dealer_payload :: proc(encoded: string) -> (data: []u8, compressed, ok: bool) {
 		return decoded, false, true
 	}
 	compressed = true
-	// Gzip stores its uncompressed size in the final little-endian word.
-	if len(decoded) < 18 {return nil, true, false}
-	size := endian.unchecked_get_u32le(decoded[len(decoded) - 4:])
-	if size > http.WS_LIMIT {return nil, true, false}
-	buffer: bytes.Buffer
-	if gzip.load(
-		   data = decoded,
-		   buf = &buffer,
-		   known_gzip_size = len(decoded),
+	output := make([dynamic]u8, context.temp_allocator)
+	if deflate.decompress_gzip(
+		   &output,
+		   decoded,
+		   options = {max_output_size = http.WS_LIMIT},
 		   allocator = context.temp_allocator,
 	   ) !=
 	   nil {return nil, true, false}
-	data = bytes.buffer_to_bytes(&buffer)
-	return data, true, len(data) <= http.WS_LIMIT
+	return output[:], true, true
 }
 
 reply_to_dealer :: proc(client: ^Client, socket: ^http.WebSocket, reply: Reply) -> bool {

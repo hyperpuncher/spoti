@@ -1,6 +1,5 @@
 package main
 
-import "core:mem/virtual"
 import "core:strings"
 import "core:sync"
 import "core:sync/chan"
@@ -315,11 +314,8 @@ queued_album_keeps_artist_page_and_fifo_order :: proc(t: ^testing.T) {
 		request = request,
 		ok      = true,
 	}
-	if !testing.expect(
-		t,
-		virtual.arena_init_growing(&result.detail.arena) == nil,
-	) {library.free_request(request); return}
-	allocator := virtual.arena_allocator(&result.detail.arena)
+	allocator, arena_ok := library.init_arena(&result.detail.arena)
+	if !testing.expect(t, arena_ok) {library.free_request(request); return}
 	result.detail.source, result.detail.id, result.detail.name = .Album, "album", "Album"
 	result.detail.rows = make([dynamic]library.Track_Row, 2, allocator)
 	for &row, index in result.detail.rows {row = library.clone_row(library.Track_Row{uri = index == 0 ? "a" : "b", name = "Added track"}, allocator)}

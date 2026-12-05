@@ -42,7 +42,7 @@ Entry :: struct {
 }
 
 Page :: struct {
-	arena:       virtual.Arena,
+	arena:       ^virtual.Arena,
 	account:     string, // rootlist pagination belongs to this streaming account
 	ready:       bool,
 	items:       [dynamic]Entry,
@@ -53,8 +53,31 @@ Page :: struct {
 	local_order: int, // decreases for each local save until the index is refreshed
 }
 
+// Heap-allocated Single_Thread arenas stay at a fixed address across moves,
+// so dynamic arrays never lose their allocator pointer when structs transfer.
+init_arena :: proc(slot: ^^virtual.Arena) -> (allocator: runtime.Allocator, ok: bool) {
+	if slot^ == nil {
+		arena, err := new(virtual.Arena)
+		if err != nil {return}
+		arena.flags = {.Single_Thread}
+		if virtual.arena_init_growing(arena) != nil {
+			free(arena)
+			return
+		}
+		slot^ = arena
+	}
+	return virtual.arena_allocator(slot^), true
+}
+
+destroy_arena :: proc(slot: ^^virtual.Arena) {
+	if slot^ == nil {return}
+	virtual.arena_destroy(slot^)
+	free(slot^)
+	slot^ = nil
+}
+
 free_page :: proc(page: ^Page) {
-	virtual.arena_destroy(&page.arena)
+	destroy_arena(&page.arena)
 	page^ = {}
 }
 
@@ -381,9 +404,9 @@ fetch_index :: proc(
 }
 
 build_page :: proc(page: ^Page, window: $T) -> bool {
-	if virtual.arena_init_growing(&page.arena) != nil {return false}
+	allocator, ok := init_arena(&page.arena)
+	if !ok {return false}
 	page.ready = true
-	allocator := virtual.arena_allocator(&page.arena)
 	page.total = window.total
 	page.has_more = window.next != ""
 	page.next_offset = len(window.items)

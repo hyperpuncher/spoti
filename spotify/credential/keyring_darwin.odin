@@ -7,45 +7,10 @@ import "core:sync"
 import cf "core:sys/darwin/CoreFoundation"
 import security "core:sys/darwin/Security"
 
-foreign import keychain "system:Security.framework"
-foreign import foundation "system:CoreFoundation.framework"
-
-CF_Key_Callbacks :: struct {
-	version:                                int,
-	retain, release, describe, equal, hash: rawptr,
-}
-CF_Value_Callbacks :: struct {
-	version:                          int,
-	retain, release, describe, equal: rawptr,
-}
-
-@(default_calling_convention = "c")
-foreign foundation {
-	kCFTypeDictionaryKeyCallBacks: CF_Key_Callbacks
-	kCFTypeDictionaryValueCallBacks: CF_Value_Callbacks
-	kCFBooleanTrue, kCFAllocatorNull: cf.TypeRef
-	CFDictionaryCreateMutable :: proc(allocator: cf.TypeRef, capacity: int, keys: ^CF_Key_Callbacks, values: ^CF_Value_Callbacks) -> cf.TypeRef ---
-	CFDictionarySetValue :: proc(dictionary, key, value: cf.TypeRef) ---
-	CFStringCreateWithCString :: proc(allocator: cf.TypeRef, value: cstring, encoding: u32) -> cf.TypeRef ---
-	CFDataCreateWithBytesNoCopy :: proc(allocator: cf.TypeRef, bytes: [^]u8, length: int, deallocator: cf.TypeRef) -> cf.TypeRef ---
-	CFDataGetLength :: proc(data: cf.TypeRef) -> int ---
-	CFDataGetBytePtr :: proc(data: cf.TypeRef) -> [^]u8 ---
-}
-
-@(default_calling_convention = "c")
-foreign keychain {
-	kSecClass, kSecClassGenericPassword, kSecAttrService, kSecAttrAccount: cf.TypeRef
-	kSecAttrLabel, kSecReturnData, kSecValueData: cf.TypeRef
-	SecItemCopyMatching :: proc(query: cf.TypeRef, result: ^cf.TypeRef) -> security.OSStatus ---
-	SecItemUpdate :: proc(query, attributes: cf.TypeRef) -> security.OSStatus ---
-	SecItemAdd :: proc(attributes: cf.TypeRef, result: ^cf.TypeRef) -> security.OSStatus ---
-	SecItemDelete :: proc(query: cf.TypeRef) -> security.OSStatus ---
-}
-
 // Startup authorizes playback and library work on separate workers. Without
 // this cache every worker read opens another Keychain permission dialog.
-KEYCHAIN_OK :: security.OSStatus(security.errSec.Success)
-KEYCHAIN_MISSING :: security.OSStatus(security.errSec.ItemNotFound)
+KEYCHAIN_OK :: cf.OSStatus(security.errSecSuccess)
+KEYCHAIN_MISSING :: cf.OSStatus(security.errSecItemNotFound)
 
 keychain_cache: [Slot]string // owned; empty means no cached credential
 keychain_mutex: sync.Mutex
@@ -61,27 +26,35 @@ keychain_set_entry :: proc(entry: ^string, token: string) {
 	entry^ = strings.clone(token)
 }
 
-keychain_query :: proc(slot: Slot) -> cf.TypeRef {
-	service := CFStringCreateWithCString(nil, SERVICE, u32(cf.StringBuiltInEncodings.UTF8))
+keychain_query :: proc(slot: Slot) -> cf.MutableDictionaryRef {
+	service := cf.StringCreateWithCString(
+		nil,
+		SERVICE,
+		cf.StringEncoding(cf.StringBuiltInEncodings.UTF8),
+	)
 	if service == nil {return nil}
-	defer cf.Release(service)
-	account := CFStringCreateWithCString(
+	defer cf.Release(cf.TypeRef(service))
+	account := cf.StringCreateWithCString(
 		nil,
 		SLOTS[slot].account,
-		u32(cf.StringBuiltInEncodings.UTF8),
+		cf.StringEncoding(cf.StringBuiltInEncodings.UTF8),
 	)
 	if account == nil {return nil}
-	defer cf.Release(account)
-	query := CFDictionaryCreateMutable(
+	defer cf.Release(cf.TypeRef(account))
+	query := cf.DictionaryCreateMutable(
 		nil,
 		0,
-		&kCFTypeDictionaryKeyCallBacks,
-		&kCFTypeDictionaryValueCallBacks,
+		&cf.kTypeDictionaryKeyCallBacks,
+		&cf.kTypeDictionaryValueCallBacks,
 	)
 	if query == nil {return nil}
-	CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
-	CFDictionarySetValue(query, kSecAttrService, service)
-	CFDictionarySetValue(query, kSecAttrAccount, account)
+	cf.DictionarySetValue(
+		query,
+		rawptr(security.kSecClass),
+		rawptr(security.kSecClassGenericPassword),
+	)
+	cf.DictionarySetValue(query, rawptr(security.kSecAttrService), rawptr(service))
+	cf.DictionarySetValue(query, rawptr(security.kSecAttrAccount), rawptr(account))
 	return query
 }
 
@@ -92,13 +65,15 @@ load :: proc(slot: Slot = .Playback) -> (token: string, found: bool) {
 	if len(entry^) > 0 {return strings.clone(entry^), true}
 	query := keychain_query(slot)
 	if query == nil {return}
-	defer cf.Release(query)
-	CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue)
-	data: cf.TypeRef
-	if SecItemCopyMatching(query, &data) != KEYCHAIN_OK || data == nil {return}
-	defer cf.Release(data)
-	length := CFDataGetLength(data)
-	bytes := length > 0 ? CFDataGetBytePtr(data) : nil
+	defer cf.Release(cf.TypeRef(query))
+	cf.DictionarySetValue(query, rawptr(security.kSecReturnData), rawptr(cf.kBooleanTrue))
+	result: cf.TypeRef
+	if security.SecItemCopyMatching(cf.DictionaryRef(query), &result) != KEYCHAIN_OK ||
+	   result == nil {return}
+	defer cf.Release(result)
+	data := cf.DataRef(result)
+	length := cf.DataGetLength(data)
+	bytes := length > 0 ? ([^]u8)(cf.DataGetBytePtr(data)) : nil
 	if bytes == nil {return}
 	keychain_set_entry(entry, string(bytes[:length]))
 	return strings.clone(entry^), true
@@ -113,30 +88,39 @@ save :: proc(token: string, slot: Slot = .Playback) -> bool {
 	if entry^ == token {return true}
 	query := keychain_query(slot)
 	if query == nil {return false}
-	defer cf.Release(query)
+	defer cf.Release(cf.TypeRef(query))
 	// The synchronous call borrows the caller's bytes instead of making an
 	// extra secret copy. Core Foundation must not free that borrowed memory.
-	data := CFDataCreateWithBytesNoCopy(nil, raw_data(token), len(token), kCFAllocatorNull)
+	data := cf.DataCreateWithBytesNoCopy(
+		nil,
+		raw_data(token),
+		cf.Index(len(token)),
+		cf.kAllocatorNull,
+	)
 	if data == nil {return false}
-	defer cf.Release(data)
-	label := CFStringCreateWithCString(nil, SLOTS[slot].label, u32(cf.StringBuiltInEncodings.UTF8))
+	defer cf.Release(cf.TypeRef(data))
+	label := cf.StringCreateWithCString(
+		nil,
+		SLOTS[slot].label,
+		cf.StringEncoding(cf.StringBuiltInEncodings.UTF8),
+	)
 	if label == nil {return false}
-	defer cf.Release(label)
-	attributes := CFDictionaryCreateMutable(
+	defer cf.Release(cf.TypeRef(label))
+	attributes := cf.DictionaryCreateMutable(
 		nil,
 		0,
-		&kCFTypeDictionaryKeyCallBacks,
-		&kCFTypeDictionaryValueCallBacks,
+		&cf.kTypeDictionaryKeyCallBacks,
+		&cf.kTypeDictionaryValueCallBacks,
 	)
 	if attributes == nil {return false}
-	defer cf.Release(attributes)
-	CFDictionarySetValue(attributes, kSecValueData, data)
-	CFDictionarySetValue(attributes, kSecAttrLabel, label)
-	status := SecItemUpdate(query, attributes)
+	defer cf.Release(cf.TypeRef(attributes))
+	cf.DictionarySetValue(attributes, rawptr(security.kSecValueData), rawptr(data))
+	cf.DictionarySetValue(attributes, rawptr(security.kSecAttrLabel), rawptr(label))
+	status := security.SecItemUpdate(cf.DictionaryRef(query), cf.DictionaryRef(attributes))
 	if status == KEYCHAIN_MISSING {
-		CFDictionarySetValue(query, kSecValueData, data)
-		CFDictionarySetValue(query, kSecAttrLabel, label)
-		status = SecItemAdd(query, nil)
+		cf.DictionarySetValue(query, rawptr(security.kSecValueData), rawptr(data))
+		cf.DictionarySetValue(query, rawptr(security.kSecAttrLabel), rawptr(label))
+		status = security.SecItemAdd(cf.DictionaryRef(query), nil)
 	}
 	if status != KEYCHAIN_OK {return false}
 	keychain_set_entry(entry, token)
@@ -149,8 +133,8 @@ clear :: proc(slot: Slot = .Playback) -> bool {
 	entry := &keychain_cache[slot]
 	query := keychain_query(slot)
 	if query == nil {return false}
-	defer cf.Release(query)
-	status := SecItemDelete(query)
+	defer cf.Release(cf.TypeRef(query))
+	status := security.SecItemDelete(cf.DictionaryRef(query))
 	if status != KEYCHAIN_OK && status != KEYCHAIN_MISSING {return false}
 	keychain_clear_entry(entry)
 	return true

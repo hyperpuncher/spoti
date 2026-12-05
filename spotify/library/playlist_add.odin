@@ -21,7 +21,9 @@ add_playlist_entry :: proc(
 	}
 	id := uri[len("spotify:album:"):]
 	if !safe_id(id) {return}
-	arena: virtual.Arena
+	arena := virtual.Arena {
+		flags = {.Single_Thread},
+	}
 	if virtual.arena_init_growing(&arena) != nil {return}
 	defer virtual.arena_destroy(&arena)
 	allocator := virtual.arena_allocator(&arena)

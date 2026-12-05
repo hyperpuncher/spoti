@@ -24,11 +24,11 @@ iconutil -c icns "$iconset" -o "$app/Resources/AppIcon.icns"
 rm -rf "$iconset"
 cp packaging/macos/Info.plist "$app/"
 case "${GITHUB_REF:-}" in
-	refs/tags/v*)
-		version=${GITHUB_REF_NAME#v}
-		/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Info.plist"
-		/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $version" "$app/Info.plist"
-		;;
+refs/tags/v*)
+	version=${GITHUB_REF_NAME#v}
+	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Info.plist"
+	/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $version" "$app/Info.plist"
+	;;
 esac
 mkdir -p "$app/Resources/licenses"
 cp LICENSE "$app/Resources/licenses/LICENSE"

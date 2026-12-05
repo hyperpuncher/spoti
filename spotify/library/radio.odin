@@ -4,7 +4,6 @@ import session "../session"
 import track "../track"
 import "core:encoding/base64"
 import "core:fmt"
-import "core:mem/virtual"
 import "core:strings"
 
 valid_radio_id :: proc(id: string) -> bool {
@@ -74,9 +73,9 @@ read_radio :: proc(
 	body, metadata_code, received := fetch_track_metadata_batch(access, request[:], reuse, cancel)
 	defer delete(body)
 	if !received {return {}, metadata_code, false}
-	if virtual.arena_init_growing(&detail.arena) != nil {return {}, -1, false}
+	allocator, arena_ok := init_arena(&detail.arena)
+	if !arena_ok {return {}, -1, false}
 	defer if !ok {free_detail(&detail)}
-	allocator := virtual.arena_allocator(&detail.arena)
 	rows, parsed := parse_playlist_metadata(body[:], uris, allocator)
 	if !parsed {status = PLAYLIST_INVALID_RESPONSE; return}
 	if len(rows) == 0 {status = 404; return}

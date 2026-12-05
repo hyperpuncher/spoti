@@ -7,8 +7,7 @@
 - check Odin core/vendor packages before adding native bindings
 - never open UI probes or manipulate the desktop without permission
 - native Wayland only, with direct SDL3 and Clay
-- use arenas from `core:mem/virtual` for grouped library response lifetimes
-- after moving an arena-owning struct, rebind its dynamic arrays' `.allocator` to the destination arena before resizing
+- use heap-allocated `.Single_Thread` arenas from `core:mem/virtual` (`init_arena` / `destroy_arena`) for grouped library response lifetimes so moves never invalidate dynamic-array allocators
 - keep network, cover decoding, and playback work off the UI thread
 - Connect and AP must use the same persistent device identity
 - acknowledge Connect requests only after the UI accepts them; reject unknown commands

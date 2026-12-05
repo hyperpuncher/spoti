@@ -77,7 +77,7 @@ Result :: struct {
 	rows:          [dynamic]Track_Row, // allocated in rows_arena
 	releases:      [dynamic]Entry, // allocated in rows_arena
 	new_releases:  [dynamic]New_Release, // allocated in rows_arena
-	rows_arena:    virtual.Arena,
+	rows_arena:    ^virtual.Arena,
 	search_pages:  [Kind]Page, // Search; receiver frees or adopts
 	total:         int,
 	next_offset:   int,
@@ -324,20 +324,22 @@ handle :: proc(
 		}
 		detail := &result.detail
 		if result.ok && request.source == .Playlist && detail.rows_error == 403 {
-			rows, total, next, more, status, ok := read_session_playlist(
-				client,
-				streaming,
-				request.id,
-				0,
-				virtual.arena_allocator(&detail.arena),
-				reuse,
-			)
-			if ok {
-				detail.rows, detail.total, detail.next_offset, detail.has_more =
-					rows, total, next, more
-				detail.rows_error = 0
-			} else {
-				detail.rows_error = status != 0 ? status : -1
+			if allocator, arena_ok := init_arena(&detail.arena); arena_ok {
+				rows, total, next, more, status, ok := read_session_playlist(
+					client,
+					streaming,
+					request.id,
+					0,
+					allocator,
+					reuse,
+				)
+				if ok {
+					detail.rows, detail.total, detail.next_offset, detail.has_more =
+						rows, total, next, more
+					detail.rows_error = 0
+				} else {
+					detail.rows_error = status != 0 ? status : -1
+				}
 			}
 		}
 		if result.ok {
@@ -366,8 +368,8 @@ handle :: proc(
 			reuse = reuse,
 		)
 		detail := &result.detail
-		allocator := virtual.arena_allocator(&detail.arena)
-		detail.rows.allocator = allocator
+		allocator, arena_ok := init_arena(&detail.arena)
+		if !arena_ok {result.ok = false; result.status = -1; return}
 		for result.ok && detail.has_more {
 			if sync.atomic_load(&client.cancel) {result.ok = false; result.status = -1; break}
 			rows, _, next, more, status, ok := fetch_track_page(
@@ -396,8 +398,8 @@ handle :: proc(
 			cache_remove("api", address)
 		}
 	case .More:
-		if virtual.arena_init_growing(&result.rows_arena) != nil {return}
-		allocator := virtual.arena_allocator(&result.rows_arena)
+		allocator, arena_ok := init_arena(&result.rows_arena)
+		if !arena_ok {return}
 		if request.source == .Artist {
 			result.releases, result.total, result.next_offset, result.has_more, result.status, result.ok =
 				fetch_artist_albums(
@@ -532,7 +534,7 @@ free_result :: proc(result: Result) {
 	local := result
 	free_page(&local.page)
 	free_detail(&local.detail)
-	virtual.arena_destroy(&local.rows_arena)
+	destroy_arena(&local.rows_arena)
 	free_search_pages(&local.search_pages)
 	free_request(local.request)
 	delete(local.me_id)
@@ -590,7 +592,6 @@ start :: proc(client: ^Client) -> (ok: bool) {
 			destination := &client.pages[kind]
 			free_page(destination)
 			destination^ = page
-			destination.items.allocator = virtual.arena_allocator(&destination.arena)
 			client.pages_dirty[kind] = true
 		}
 		client.pending[kind] = true
@@ -694,11 +695,12 @@ open_detail :: proc(client: ^Client, source: Source, id: string, preview: Entry)
 			)
 		}
 		next = warm
-		next.image_preview = strings.clone(preview.image, virtual.arena_allocator(&next.arena))
+		if allocator, arena_ok := init_arena(&next.arena); arena_ok {
+			next.image_preview = strings.clone(preview.image, allocator)
+		}
 	} else {
 		if warm_ok {free_detail(&warm)}
-		if virtual.arena_init_growing(&next.arena) == nil {
-			allocator := virtual.arena_allocator(&next.arena)
+		if allocator, arena_ok := init_arena(&next.arena); arena_ok {
 			next.ready = true
 			next.header_pending = true
 			next.source = source
@@ -937,8 +939,9 @@ sync_library_membership :: proc(client: ^Client, source: Source, id: string, lik
 	if len(uri) == 0 {return}
 	defer delete(uri)
 	page := &client.pages[kind]
-	allocator := virtual.arena_allocator(&page.arena)
-	page.items.allocator = allocator
+	allocator, arena_ok := init_arena(&page.arena)
+	if !arena_ok {return}
+	if page.items.allocator.procedure == nil {page.items.allocator = allocator}
 	if liked {
 		for entry in page.items {if entry.uri == uri {return}}
 		if client.detail.source != source || client.detail.id != id {
@@ -1020,9 +1023,10 @@ detail_buffer_take :: proc(client: ^Client, source: Source, id: string, preview:
 	move_detail(&client.detail, prev)
 	move_detail(prev, &outgoing)
 	client.prev_at = time.now()
-	allocator := virtual.arena_allocator(&client.detail.arena)
 	client.detail.liked = preview.saved
-	client.detail.image_preview = strings.clone(preview.image, allocator)
+	if allocator, arena_ok := init_arena(&client.detail.arena); arena_ok {
+		client.detail.image_preview = strings.clone(preview.image, allocator)
+	}
 	client.detail.generation += 1
 	delete(client.detail_request_id)
 	client.detail_request_id = strings.clone(id)
@@ -1239,14 +1243,13 @@ apply :: proc(client: ^Client, result: Result) {
 		if !destination.ready || local.refresh {
 			free_page(destination)
 			destination^ = local.page // arena ownership moves to the client
-			// Dynamic arrays retain an allocator pointing to the original arena
-			// struct. Rebind it to the new owner before any subsequent resize.
-			destination.items.allocator = virtual.arena_allocator(&destination.arena)
 			local.page = {}
 		} else {
 			// Grow in the owned arena without moving existing strings.
-			allocator := virtual.arena_allocator(&destination.arena)
-			destination.items.allocator = allocator
+			allocator, arena_ok := init_arena(&destination.arena)
+			if !arena_ok {return}
+			if destination.items.allocator.procedure ==
+			   nil {destination.items.allocator = allocator}
 			for entry in local.page.items {
 				copy := clone_entry(entry, allocator)
 				copy.library_order += destination.next_offset
@@ -1300,12 +1303,13 @@ apply :: proc(client: ^Client, result: Result) {
 		)
 		// The metadata response can arrive before its larger cover. Keep the
 		// selected card's cover alive in the incoming arena until texture upload.
-		allocator := virtual.arena_allocator(&local.detail.arena)
-		local.detail.image_preview = strings.clone(client.detail.image_preview, allocator)
-		if local.source == .Radio {
-			local.detail.name = strings.clone(client.detail.name, allocator)
-			local.detail.image, local.detail.image_small =
-				local.detail.image_preview, local.detail.image_preview
+		if allocator, arena_ok := init_arena(&local.detail.arena); arena_ok {
+			local.detail.image_preview = strings.clone(client.detail.image_preview, allocator)
+			if local.source == .Radio {
+				local.detail.name = strings.clone(client.detail.name, allocator)
+				local.detail.image, local.detail.image_small =
+					local.detail.image_preview, local.detail.image_preview
+			}
 		}
 		move_detail(&client.detail, &local.detail)
 		// The changed playlist now matches the server again, so later opens and
@@ -1369,11 +1373,12 @@ apply :: proc(client: ^Client, result: Result) {
 			if local.ok && client.detail.ready {
 				client.detail.more_failures = 0
 				client.rate_limited = 0
-				allocator := virtual.arena_allocator(&client.detail.arena)
+				allocator, arena_ok := init_arena(&client.detail.arena)
+				if !arena_ok {return}
 				if local.source == .Artist {
 					group := &client.detail.albums
 					if local.group == .Single {group = &client.detail.singles}
-					group.items.allocator = allocator
+					if group.items.allocator.procedure == nil {group.items.allocator = allocator}
 					for release in local.releases {
 						append(&group.items, clone_entry(release, allocator))
 					}
@@ -1415,9 +1420,6 @@ apply :: proc(client: ^Client, result: Result) {
 		for kind in Kind {
 			client.search_pages[kind] = local.search_pages[kind]
 			local.search_pages[kind] = {}
-			client.search_pages[kind].items.allocator = virtual.arena_allocator(
-				&client.search_pages[kind].arena,
-			)
 		}
 		delete(client.search_query)
 		client.search_query = local.query

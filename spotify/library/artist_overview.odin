@@ -5,7 +5,6 @@ package library
 import http "../http"
 import "core:encoding/json"
 import "core:fmt"
-import "core:mem/virtual"
 import "core:strconv"
 import "core:strings"
 
@@ -72,7 +71,8 @@ parse_artist_overview :: proc(body: []u8, detail: ^Detail) -> bool {
 	if artist.uri != fmt.tprintf("spotify:artist:%s", detail.id) ||
 	   artist.profile.name == "" ||
 	   len(artist.discography.top.items) > TOP_TRACKS_MAX {return false}
-	allocator := virtual.arena_allocator(&detail.arena)
+	allocator, arena_ok := init_arena(&detail.arena)
+	if !arena_ok {return false}
 	rows := make([dynamic]Track_Row, 0, len(artist.discography.top.items), allocator)
 	for item in artist.discography.top.items {
 		track := item.track

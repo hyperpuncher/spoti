@@ -24,7 +24,7 @@ New_Release :: struct {
 
 Release_Feed :: struct {
 	open:        bool,
-	arena:       virtual.Arena,
+	arena:       ^virtual.Arena,
 	items:       [dynamic]New_Release,
 	offset:      int,
 	pending:     bool,
@@ -35,7 +35,7 @@ Release_Feed :: struct {
 }
 
 free_release_feed :: proc(feed: ^Release_Feed) {
-	virtual.arena_destroy(&feed.arena)
+	destroy_arena(&feed.arena)
 	feed^ = {}
 }
 
@@ -82,7 +82,8 @@ read_release_feed :: proc(client: ^Client, tokens: ^oauth.Tokens, result: ^Resul
 	}
 	account := session.account_name(tokens.access, &client.cancel)
 	defer delete(account)
-	if account == "" || virtual.arena_init_growing(&result.rows_arena) != nil {return}
+	if account == "" {return}
+	if _, ok := init_arena(&result.rows_arena); !ok {return}
 	fetch_release_feed(tokens.access, account, result.offset, result, reuse, &client.cancel)
 	if result.status == 401 &&
 	   authorize_session(client, tokens, force = true, interactive = false) {
@@ -219,7 +220,8 @@ fetch_release_feed :: proc(
 	cancel: ^bool,
 ) {
 	if !safe_id(account, account = true) || offset < 0 || offset > 1_000_000 {return}
-	allocator := virtual.arena_allocator(&result.rows_arena)
+	allocator, arena_ok := init_arena(&result.rows_arena)
+	if !arena_ok {return}
 	key := fmt.tprintf("native-release-feed:%s:%s:%d", account, RELEASE_FEED_HASH, offset)
 	if cached, found := cache_read("api", key, PAGE_TTL); found {
 		defer delete(cached)
@@ -264,11 +266,9 @@ newer_release :: proc(a, b: New_Release) -> bool {
 }
 
 merge_new_releases :: proc(feed: ^Release_Feed, incoming: []New_Release) {
-	if feed.items.allocator.procedure == nil {
-		if virtual.arena_init_growing(&feed.arena) != nil {return}
-	}
-	allocator := virtual.arena_allocator(&feed.arena)
-	feed.items.allocator = allocator
+	allocator, ok := init_arena(&feed.arena)
+	if !ok {return}
+	if feed.items.allocator.procedure == nil {feed.items.allocator = allocator}
 	for release in incoming {
 		duplicate := false
 		for existing in feed.items {if existing.entry.uri == release.entry.uri {duplicate = true; break}}

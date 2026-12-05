@@ -35,12 +35,13 @@ must stop local audio before the playback stage, not during layout.
 
 ## ownership
 
-library pages and details each own a `core:mem/virtual` arena. strings,
-rows, and cards that share a response lifetime use that arena. destroying
-the arena releases the response in one operation.
+library pages and details each own a heap-allocated `core:mem/virtual`
+arena configured with `.Single_Thread`. strings, rows, and cards that share
+a response lifetime use that arena. destroying the arena releases the response
+in one operation.
 
-moving an arena-owning value does not update allocator pointers inside its
-dynamic arrays. rebind those arrays to the destination arena before resizing.
+because each arena lives at a fixed heap address, moving an arena-owning
+struct never invalidates the allocator pointers inside its dynamic arrays.
 copy strings into a new owner when a queue, navigation entry, or worker
 message must outlive its source page. temporary wire views do not leave
 the request scope.

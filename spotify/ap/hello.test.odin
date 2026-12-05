@@ -8,9 +8,9 @@ import "core:testing"
 client_hello_matches_protoc :: proc(t: ^testing.T) {
 	// Generated with protoc --encode=ClientHello from librespot's keyexchange.proto.
 	fixture: string = "520e5000a00100f00108c002e2ca9c3bf0010092030a52085203010203a00101e20310000102030405060708090a0b0c0d0e0fb204011e"
-	expected, ok := hex.decode(transmute([]u8)fixture)
+	expected, err := hex.decode(transmute([]u8)fixture)
 	defer delete(expected)
-	testing.expect(t, ok)
+	testing.expect(t, err == nil)
 	nonce := [16]u8{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
 	message := client_hello([]u8{1, 2, 3}, nonce[:], 8, 124200290)
 	defer delete(message)
@@ -27,9 +27,9 @@ client_hello_matches_protoc :: proc(t: ^testing.T) {
 @(test)
 client_response_matches_protoc :: proc(t: ^testing.T) {
 	fixture: string = "5218521652140102030405060708090a0b0c0d0e0f1011121314a20100f20100"
-	expected, ok := hex.decode(transmute([]u8)fixture)
+	expected, err := hex.decode(transmute([]u8)fixture)
 	defer delete(expected)
-	testing.expect(t, ok)
+	testing.expect(t, err == nil)
 	challenge := [20]u8{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
 	response := client_response(challenge[:])
 	defer delete(response)

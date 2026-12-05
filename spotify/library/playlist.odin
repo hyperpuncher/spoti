@@ -12,7 +12,6 @@ import track "../track"
 import "base:runtime"
 import "core:encoding/hex"
 import "core:fmt"
-import "core:mem/virtual"
 import "core:strings"
 import "core:time"
 
@@ -131,9 +130,9 @@ fetch_session_playlist_detail :: proc(
 	ok: bool,
 ) {
 	detail: Detail
-	if virtual.arena_init_growing(&detail.arena) != nil {return}
+	allocator, arena_ok := init_arena(&detail.arena)
+	if !arena_ok {return}
 	defer if !ok {free_detail(&detail)}
-	allocator := virtual.arena_allocator(&detail.arena)
 	rows_ok: bool
 	detail.rows, detail.total, detail.next_offset, detail.has_more, status, rows_ok =
 		fetch_playlist_rows(access, id, 0, allocator, reuse, refresh, cache_only)
