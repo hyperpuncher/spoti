@@ -323,7 +323,7 @@ playlist_picker :: proc(menu: ^Context_Menu, d, viewport_width, viewport_height:
 				sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
 				childGap = u16(2 * d),
 			},
-			clip = {vertical = true, childOffset = clay.GetScrollOffset()},
+			clip = {vertical = true, childOffset = scroll_offset()},
 		},
 		) {
 			gap := f32(u16(2 * d))
@@ -432,7 +432,7 @@ device_panel :: proc(view: View, textures: ^Textures, d: f32) {
 				sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
 				childGap = u16(2 * d),
 			},
-			clip = {vertical = true, childOffset = clay.GetScrollOffset()},
+			clip = {vertical = true, childOffset = scroll_offset()},
 		},
 		) {
 			for device, index in rows {

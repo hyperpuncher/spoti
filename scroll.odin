@@ -1,5 +1,6 @@
 package main
 
+import "core:math"
 import clay "vendor/clay"
 
 // One glide target per scroll container. Wheel ticks are sparse (a mouse
@@ -33,6 +34,14 @@ smooth_cancel_id :: proc(smooth: ^[Scroll_Area]Smooth, container: string) {
 	for id, area in SCROLL_AREA_ID {
 		if id == container {smooth_cancel(id, &smooth[area])}
 	}
+}
+
+// Round scroll offsets to whole physical pixels before layout so stacked
+// text lines with different fractional heights shift together without 1 px
+// rounding jitter while smooth scroll keeps its subpixel easing state.
+scroll_offset :: proc() -> clay.Vector2 {
+	offset := clay.GetScrollOffset()
+	return {math.round(offset.x), math.round(offset.y)}
 }
 
 // Live detail_rows offset for history saves; zero when the page is closed.

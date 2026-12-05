@@ -1,5 +1,6 @@
 package main
 
+import "core:math"
 import "core:sync/chan"
 import "core:testing"
 import "core:thread"
@@ -198,4 +199,111 @@ release_play_loads_rows_without_leaving_the_feed :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(queue), 1)
 	testing.expect_value(t, queue[0].uri, client.detail.rows[0].uri)
 	testing.expect(t, client.release_feed.open)
+}
+
+@(test)
+fractional_scroll_offsets_keep_stacked_text_spacing_stable :: proc(t: ^testing.T) {
+	errors := 0
+	density: f32 = 1.25
+	memory := layout_test_init(&density, &errors, {1280, 820})
+	defer {clay.SetCurrentContext(nil); delete(memory)}
+	// Fractional text heights mimic Pango/DirectWrite metrics at fractional DPI.
+	measure :: proc "c" (
+		text: clay.StringSlice,
+		config: ^clay.TextElementConfig,
+		_: rawptr,
+	) -> clay.Dimensions {
+		return {f32(text.length) * f32(config.fontSize) * 0.6, f32(config.fontSize) * 1.37}
+	}
+	clay.SetMeasureTextFunction(measure, nil)
+	client := library.Client {
+		state = .Ready,
+	}
+	client.release_feed.open = true
+	client.release_feed.done = true
+	artists := [1]library.Artist_Link{{name = "2 Chainz", uri = "spotify:artist:1"}}
+	client.release_feed.items = make([dynamic]library.New_Release, 8)
+	defer delete(client.release_feed.items)
+	for &release in client.release_feed.items {
+		release.entry = {
+			name = "Playaz Only Live Once",
+			uri  = "spotify:album:1",
+		}
+		release.artist_links = artists[:]
+		release.kind = "Album"
+		release.released_at = time.time_add(time.now(), -24 * time.Hour)
+	}
+	textures := Textures {
+		by_key = make(map[u64]^sdl.Texture),
+	}
+	defer delete(textures.by_key)
+	app_state: State
+	anims := make(map[u32]Button_Fx)
+	defer delete(anims)
+	fx := Button_Fx_Ctx {
+		anims = &anims,
+	}
+	for _ in 0 ..< 2 {
+		_, _ = layout(
+			{releases = true},
+			&client,
+			&app_state,
+			.Playlists,
+			&textures,
+			&fx,
+			360,
+			1280,
+			820,
+			26,
+			0,
+			density,
+			nil,
+		)
+	}
+	base_gap_1, base_gap_2: f32
+	for step in 0 ..= 20 {
+		scroll := clay.GetScrollContainerData(clay.ID("detail_rows"))
+		scroll.scrollPosition.y = -10.0 - f32(step) * 0.1
+		commands, _ := layout(
+			{releases = true},
+			&client,
+			&app_state,
+			.Playlists,
+			&textures,
+			&fx,
+			360,
+			1280,
+			820,
+			26,
+			0,
+			density,
+			nil,
+		)
+		ys: [3]f32
+		found := 0
+		for command in commands.internalArray[:commands.length] {
+			if command.commandType != .Text {continue}
+			txt := command.renderData.text
+			val := string(txt.stringContents.chars[:txt.stringContents.length])
+			if found == 0 && val == "Playaz Only Live Once" {
+				ys[0] = math.round(command.boundingBox.y)
+				found = 1
+			} else if found == 1 && val == "2 Chainz" {
+				ys[1] = math.round(command.boundingBox.y)
+				found = 2
+			} else if found == 2 && val == "Album" {
+				ys[2] = math.round(command.boundingBox.y)
+				found = 3
+				break
+			}
+		}
+		if !testing.expect_value(t, found, 3) {return}
+		if step == 0 {
+			base_gap_1, base_gap_2 = ys[1] - ys[0], ys[2] - ys[1]
+		} else {
+			testing.expect_value(t, ys[1] - ys[0], base_gap_1)
+			testing.expect_value(t, ys[2] - ys[1], base_gap_2)
+		}
+	}
+	testing.expect_value(t, errors, 0)
 }

@@ -141,7 +141,7 @@ queue_panel :: proc(
 				layoutDirection = .TopToBottom,
 				sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
 			},
-			clip = {horizontal = true, vertical = true, childOffset = clay.GetScrollOffset()},
+			clip = {horizontal = true, vertical = true, childOffset = scroll_offset()},
 		},
 		) {
 			shown = scroll_items(

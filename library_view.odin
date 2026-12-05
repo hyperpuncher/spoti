@@ -506,7 +506,7 @@ sidebar :: proc(
 				sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
 				childGap = 0,
 			},
-			clip = {horizontal = true, vertical = true, childOffset = clay.GetScrollOffset()},
+			clip = {horizontal = true, vertical = true, childOffset = scroll_offset()},
 		},
 		) {
 			// Cards own their padding, so rows do not add a second outer gap.
@@ -976,7 +976,7 @@ track_table :: proc(
 				sizing = {width = clay.SizingGrow({}), height = clay.SizingGrow({})},
 				childGap = u16(2 * d),
 			},
-			clip = {horizontal = true, vertical = true, childOffset = clay.GetScrollOffset()},
+			clip = {horizontal = true, vertical = true, childOffset = scroll_offset()},
 		},
 		) {
 			visible = scroll_items(
@@ -1032,7 +1032,7 @@ artist_page :: proc(
 			padding = {left = u16(20 * d), right = u16(20 * d)},
 			childGap = u16(8 * d),
 		},
-		clip = {horizontal = true, vertical = true, childOffset = clay.GetScrollOffset()},
+		clip = {horizontal = true, vertical = true, childOffset = scroll_offset()},
 	},
 	) {
 		usable := max(280 * d, available_width - (40 + SCROLLBAR_OUTSET) * d)
