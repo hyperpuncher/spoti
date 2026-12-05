@@ -62,6 +62,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			visible,
 			mouse_right,
 			&app_state,
+			release_filter,
 		)
 	}
 	track_selected = false
@@ -178,8 +179,21 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 					nav_capture(&library_client, filter, search_mode, search_kind, input),
 				)
 			}
+		} else if option, matched := feed_filter_at(mouse_click);
+		   library_client.release_feed.open && matched {
+			if release_filter != option {
+				release_filter = option
+				if data := clay.GetScrollContainerData(clay.ID("detail_rows"));
+				   data.found && data.scrollPosition != nil {
+					data.scrollPosition.y = 0
+				}
+				smooth[.Detail].target = 0
+				smooth[.Detail].active = false
+				detail_scroll_armed = false
+				pending_redraw = true
+			}
 		} else if library_client.release_feed.open && hit("detail_rows", mouse_click) {
-			for index in visible.feed.first ..< visible.feed.last {
+			for index in release_feed_visible_indices(library_client.release_feed.items[:], release_filter, visible.feed) {
 				if !hit_clipped("feed_row", "detail_rows", mouse_click, u32(index)) {continue}
 				release := &library_client.release_feed.items[index]
 				if hit_index("feed_save", mouse_click, u32(index)) {

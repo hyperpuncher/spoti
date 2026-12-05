@@ -504,9 +504,10 @@ open_menu_at :: proc(
 	visible: Frame_Visible,
 	point: sdl.FPoint,
 	app_state: ^State,
+	release_filter: Release_Filter = .All,
 ) {
 	if client.release_feed.open {
-		for index in visible.feed.first ..< visible.feed.last {
+		for index in release_feed_visible_indices(client.release_feed.items[:], release_filter, visible.feed) {
 			if !hit_clipped("feed_row", "detail_rows", point, u32(index)) {continue}
 			release := &client.release_feed.items[index]
 			if link := artist_link_at(

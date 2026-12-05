@@ -1672,6 +1672,7 @@ detail_page :: proc(
 	if client.release_feed.open {
 		release_feed_page(
 			client,
+			view.release_filter,
 			textures,
 			fx,
 			available_width,

@@ -346,6 +346,7 @@ ensure_covers :: proc(
 	page: ^library.Page,
 	player_cover: string,
 	visible: Frame_Visible,
+	release_filter: Release_Filter = .All,
 ) {
 	budget := 4
 	ensure_cover(client, textures, player_cover, &budget)
@@ -356,8 +357,13 @@ ensure_covers :: proc(
 	}
 	if client.release_feed.open {
 		if client.covers_pending < 8 {
-			for release in client.release_feed.items[visible.feed.first:visible.feed.last] {
-				ensure_cover(client, textures, release.entry.image, &budget)
+			for index in release_feed_visible_indices(client.release_feed.items[:], release_filter, visible.feed) {
+				ensure_cover(
+					client,
+					textures,
+					client.release_feed.items[index].entry.image,
+					&budget,
+				)
 			}
 		}
 		return
@@ -467,6 +473,7 @@ App :: struct {
 	using editor:           ui.Editor,
 	search_mode:            bool,
 	search_kind:            library.Kind,
+	release_filter:         Release_Filter,
 	search_pending:         bool,
 	search_deadline:        u64,
 	input_changed:          bool, // clicks run after app_search; consume next frame
@@ -1336,6 +1343,7 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 		pinned         = detail_pinned,
 		search_mode    = search_mode,
 		releases       = library_client.release_feed.open,
+		release_filter = release_filter,
 		sign_in        = library_prompt,
 		setup_error    = setup_error,
 		can_back       = nav_can_back(&nav),
@@ -1612,5 +1620,12 @@ app_covers :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			if library.more_rows(&library_client, group) {redraw = true; break}
 		}
 	}
-	ensure_covers(&library_client, &textures, display_page, footer_cover(app), visible)
+	ensure_covers(
+		&library_client,
+		&textures,
+		display_page,
+		footer_cover(app),
+		visible,
+		release_filter,
+	)
 }

@@ -5,9 +5,76 @@ import "core:time"
 import library "spotify/library"
 import ui "ui"
 import clay "vendor/clay"
+import sdl "vendor:sdl3"
 
 FEED_COVER_SIZE :: 168
 FEED_ROW_HEIGHT :: FEED_COVER_SIZE + 24
+
+Release_Filter :: enum {
+	All,
+	Albums,
+	Singles,
+}
+
+RELEASE_FILTERS :: [3]Release_Filter{.All, .Albums, .Singles}
+RELEASE_FILTER_LABELS :: [3]string{"All", "Albums", "Singles"}
+
+release_filter_matches :: proc(kind: string, filter: Release_Filter) -> bool {
+	switch filter {
+	case .All:
+		return true
+	case .Albums:
+		return kind == "Album" || kind == "EP" || kind == "Compilation"
+	case .Singles:
+		return kind == "Single"
+	}
+	return true
+}
+
+release_feed_count :: proc(items: []library.New_Release, filter: Release_Filter) -> int {
+	if filter == .All {return len(items)}
+	count := 0
+	for item in items {
+		if release_filter_matches(item.kind, filter) {count += 1}
+	}
+	return count
+}
+
+// Returns original item indices for the visible slice of a filtered feed so
+// layout, cover prefetch, clicks and right-clicks stay aligned.
+release_feed_visible_indices :: proc(
+	items: []library.New_Release,
+	filter: Release_Filter,
+	visible: Visible_Items,
+	allocator := context.temp_allocator,
+) -> []int {
+	if visible.last <= visible.first || len(items) == 0 {return nil}
+	first := max(visible.first, 0)
+	if filter == .All {
+		last := min(visible.last, len(items))
+		if last <= first {return nil}
+		out := make([]int, last - first, allocator)
+		for index in first ..< last {out[index - first] = index}
+		return out
+	}
+	out := make([dynamic]int, 0, visible.last - first, allocator)
+	matched := 0
+	for item, index in items {
+		if !release_filter_matches(item.kind, filter) {continue}
+		if matched >= first {append(&out, index)}
+		matched += 1
+		if matched >= visible.last {break}
+	}
+	return out[:]
+}
+
+feed_filter_at :: proc(point: sdl.FPoint) -> (option: Release_Filter, ok: bool) {
+	filters := RELEASE_FILTERS
+	for filter, index in filters {
+		if hit_index("feed_filter", point, u32(index)) {return filter, true}
+	}
+	return .All, false
+}
 
 release_age_label :: proc(released_at, now: time.Time) -> string {
 	age := time.diff(released_at, now)
@@ -46,6 +113,7 @@ release_feed_saved :: proc(client: ^library.Client, release: ^library.New_Releas
 
 release_feed_page :: proc(
 	client: ^library.Client,
+	filter: Release_Filter,
 	textures: ^Textures,
 	fx: ^Button_Fx_Ctx,
 	width, height, dt, d: f32,
@@ -54,6 +122,7 @@ release_feed_page :: proc(
 ) {
 	feed := &client.release_feed
 	now := time.now()
+	filtered_count := release_feed_count(feed.items[:], filter)
 	if clay.UI()(
 	{
 		layout = {
@@ -78,6 +147,21 @@ release_feed_page :: proc(
 				"Music from artists you follow • Last seven days",
 				{fontSize = 14, textColor = theme.muted},
 			)
+			if clay.UI()(
+			{
+				layout = {
+					sizing = {width = clay.SizingGrow({})},
+					padding = {top = u16(4 * d), bottom = u16(2 * d)},
+					childGap = u16(8 * d),
+					childAlignment = {y = .Center},
+				},
+			},
+			) {
+				filters, labels := RELEASE_FILTERS, RELEASE_FILTER_LABELS
+				for option, index in filters {
+					chip(labels[index], u32(index), filter == option, d, "feed_filter")
+				}
+			}
 			status := ""
 			if client.state == .Idle || client.state == .Authorizing {
 				status = "Waiting for Spotify..."
@@ -91,10 +175,26 @@ release_feed_page :: proc(
 				status = "Could not load the feed. Select the bell to retry."
 			} else if !feed.done {
 				status = "Loading recent music..."
-			} else if len(feed.items) == 0 {
-				status = "No music releases in the last seven days."
+			} else if filtered_count == 0 {
+				switch filter {
+				case .All:
+					status = "No music releases in the last seven days."
+				case .Albums:
+					status = "No albums in the last seven days."
+				case .Singles:
+					status = "No singles in the last seven days."
+				}
 			} else {
-				status = fmt.tprintf("%d releases", len(feed.items))
+				noun := ""
+				switch filter {
+				case .All:
+					noun = filtered_count == 1 ? "release" : "releases"
+				case .Albums:
+					noun = filtered_count == 1 ? "album" : "albums"
+				case .Singles:
+					noun = filtered_count == 1 ? "single" : "singles"
+				}
+				status = fmt.tprintf("%d %s", filtered_count, noun)
 			}
 			clay.Text(status, {fontSize = 13, textColor = theme.muted})
 		}
@@ -108,10 +208,10 @@ release_feed_page :: proc(
 			clip = {horizontal = true, vertical = true, childOffset = scroll_offset()},
 		},
 		) {
-			visible^ = scroll_items("detail_rows", len(feed.items), 1, FEED_ROW_HEIGHT * d, height)
+			visible^ = scroll_items("detail_rows", filtered_count, 1, FEED_ROW_HEIGHT * d, height)
 			list_spacer(visible.before)
 			text_width := max(0, width - (FEED_COVER_SIZE + 80 + SCROLLBAR_OUTSET) * d)
-			for index in visible.first ..< visible.last {
+			for index in release_feed_visible_indices(feed.items[:], filter, visible^) {
 				release := &feed.items[index]
 				entry := &release.entry
 				_ = hover(clay.ID("feed_row", u32(index)))

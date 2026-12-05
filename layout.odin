@@ -96,6 +96,7 @@ View :: struct {
 	can_forward:    bool,
 	search_mode:    bool,
 	releases:       bool,
+	release_filter: Release_Filter,
 	search_kind:    library.Kind,
 	menu:           ^Context_Menu, // borrowed while layout runs
 	queue_open:     bool,
@@ -119,15 +120,16 @@ View :: struct {
 	scroll_y:       f32,
 }
 
-chip :: proc(label: string, id: u32, active: bool, d: f32) {
-	if clay.UI_WithId(clay.ID("chip", id))(
+chip :: proc(label: string, id: u32, active: bool, d: f32, name: string = "chip") {
+	element_id := clay.ID(name, id)
+	if clay.UI_WithId(element_id)(
 	{
 		layout = {
 			sizing = {width = clay.SizingFit({}), height = clay.SizingFixed(32 * d)},
 			padding = clay.PaddingAll(u16(14 * d)),
 			childAlignment = {y = .Center},
 		},
-		backgroundColor = active ? theme.text : hover(clay.ID("chip", id)) ? theme.hover : theme.card,
+		backgroundColor = active ? theme.text : hover(element_id) ? theme.hover : theme.card,
 		cornerRadius = clay.CornerRadiusAll(16 * d),
 	},
 	) {

@@ -307,3 +307,129 @@ fractional_scroll_offsets_keep_stacked_text_spacing_stable :: proc(t: ^testing.T
 	}
 	testing.expect_value(t, errors, 0)
 }
+
+@(test)
+release_feed_filter_keeps_hits_and_covers_aligned :: proc(t: ^testing.T) {
+	errors := 0
+	density: f32 = 1
+	memory := layout_test_init(&density, &errors, {1280, 820})
+	defer {clay.SetCurrentContext(nil); delete(memory)}
+
+	fake_worker: thread.Thread
+	cover_requests, _ := chan.create_buffered(
+		chan.Chan(library.Cover_Request),
+		8,
+		context.allocator,
+	)
+	defer {
+		for req in chan.try_recv(cover_requests) {delete(req.url)}
+		chan.destroy(cover_requests)
+	}
+	client := library.Client {
+		state          = .Ready,
+		cover_worker   = &fake_worker,
+		cover_requests = cover_requests,
+	}
+	client.release_feed.open = true
+	client.release_feed.done = true
+	now := time.now()
+	client.release_feed.items = make([dynamic]library.New_Release, 4)
+	defer delete(client.release_feed.items)
+	client.release_feed.items[0] = {
+		entry = {name = "Lead Single", uri = "spotify:album:single1", image = "img-single1"},
+		kind = "Single",
+		released_at = now,
+	}
+	client.release_feed.items[1] = {
+		entry = {name = "Full Album", uri = "spotify:album:album1", image = "img-album1"},
+		kind = "Album",
+		released_at = now,
+	}
+	client.release_feed.items[2] = {
+		entry = {name = "Short EP", uri = "spotify:album:ep1", image = "img-ep1"},
+		kind = "EP",
+		released_at = now,
+	}
+	client.release_feed.items[3] = {
+		entry = {name = "Best Of", uri = "spotify:album:comp1", image = "img-comp1"},
+		kind = "Compilation",
+		released_at = now,
+	}
+
+	textures := Textures {
+		by_key = make(map[u64]^sdl.Texture),
+	}
+	defer {delete(textures.by_key); delete(textures.requested)}
+	anims := make(map[u32]Button_Fx)
+	defer delete(anims)
+	fx := Button_Fx_Ctx {
+		anims = &anims,
+	}
+	app_state: State
+
+	// Albums includes Album, EP and Compilation while keeping original indices for hits and covers.
+	_, visible := layout(
+		{releases = true, release_filter = .Albums},
+		&client,
+		&app_state,
+		.Playlists,
+		&textures,
+		&fx,
+		320,
+		1280,
+		820,
+		26,
+		0,
+		1,
+		nil,
+	)
+	testing.expect_value(t, visible.feed.last - visible.feed.first, 3)
+	testing.expect(t, !clay.GetElementData(clay.ID("feed_row", 0)).found)
+
+	row_box := clay.GetElementData(clay.ID("feed_row", 2)).boundingBox
+	testing.expect(t, row_box.height > 0)
+	menu: Context_Menu
+	defer free_context_menu(&menu)
+	open_menu_at(
+		&menu,
+		&client,
+		&client.pages[.Playlists],
+		.Playlists,
+		visible,
+		{row_box.x + 12, row_box.y + row_box.height / 2},
+		&app_state,
+		.Albums,
+	)
+	testing.expect(t, menu.open)
+	testing.expect_value(t, menu.uri, "spotify:album:ep1")
+
+	ensure_covers(&client, &textures, &client.pages[.Playlists], "", visible, .Albums)
+	testing.expect_value(t, client.covers_pending, 3)
+	for expected in ([]string{"img-album1", "img-ep1", "img-comp1"}) {
+		req, ok := chan.try_recv(cover_requests)
+		if !testing.expect(t, ok) {break}
+		testing.expect_value(t, req.url, expected)
+		delete(req.url)
+	}
+
+	// Singles shows only Single releases (excluding EP).
+	_, visible = layout(
+		{releases = true, release_filter = .Singles},
+		&client,
+		&app_state,
+		.Playlists,
+		&textures,
+		&fx,
+		320,
+		1280,
+		820,
+		26,
+		0,
+		1,
+		nil,
+	)
+	testing.expect_value(t, visible.feed.last - visible.feed.first, 1)
+	testing.expect(t, clay.GetElementData(clay.ID("feed_row", 0)).found)
+	testing.expect(t, !clay.GetElementData(clay.ID("feed_row", 2)).found)
+	testing.expect_value(t, errors, 0)
+}
