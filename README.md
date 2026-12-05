@@ -44,6 +44,16 @@ paru -S spoti-bin
 paru -S spoti-git
 ```
 
+### debian / ubuntu
+
+> requires debian 13+ or ubuntu 26.04+
+
+download `spoti-linux-amd64.deb` or `spoti-linux-arm64.deb` from [releases](https://github.com/hyperpuncher/spoti/releases/latest) and run:
+
+```sh
+sudo apt install ./spoti-linux-amd64.deb
+```
+
 ### macos
 
 ```sh

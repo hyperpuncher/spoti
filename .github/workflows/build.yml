@@ -26,8 +26,10 @@ jobs:
       matrix:
         include:
           - arch: x64
+            deb_arch: amd64
             runner: ubuntu-26.04
           - arch: arm64
+            deb_arch: arm64
             runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -58,10 +60,29 @@ jobs:
       - name: archive
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         run: sh packaging/linux/bundle.sh "build/spoti-linux-${{ matrix.arch }}-${GITHUB_SHA:0:12}.tar.zst"
+      - name: package deb
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        run: |
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then
+            version=${GITHUB_REF#refs/tags/v}
+          else
+            version="0.0.0~git.${GITHUB_SHA:0:12}"
+          fi
+          deb="build/spoti-linux-${{ matrix.deb_arch }}-${GITHUB_SHA:0:12}.deb"
+          sh packaging/linux/deb.sh "$deb" "$version" "${{ matrix.deb_arch }}"
+          dpkg-deb -I "$deb"
+          sudo apt-get install -y --no-install-recommends "./$deb"
+          test -x /usr/bin/spoti
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         with:
           path: build/spoti-linux-${{ matrix.arch }}-*.tar.zst
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        with:
+          path: build/spoti-linux-${{ matrix.deb_arch }}-*.deb
           archive: false
           if-no-files-found: error
 

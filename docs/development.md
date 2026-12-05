@@ -86,9 +86,11 @@ llvm-ar rcsD vendor/clay/linux-arm64/clay.a /tmp/spoti-clay-linux-arm64.o
 
 ## CI
 
-download the `.tar.zst` artifact from a successful manual run. Linux and
-Windows include the binary and assets. Windows also includes the SDL and
-WebP DLLs, with no separate font configuration. macOS includes an ad-hoc
+download the `.tar.zst` or `.deb` artifact from a successful manual run.
+Linux builds also produce `.deb` packages (`amd64` and `arm64`) for Debian
+13+ and Ubuntu 26.04+. Linux and Windows archives include the binary and
+assets. Windows also includes the SDL and WebP DLLs, with no separate font
+configuration. macOS includes an ad-hoc
 signed `spoti.app` with icons and fonts, but no library copies. the Homebrew
 cask installs its library dependencies. for a manual archive, first run
 `brew install curl sdl3 sdl3_image`.

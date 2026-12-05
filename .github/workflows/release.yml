@@ -31,7 +31,7 @@ jobs:
                   persist-credentials: false
             - uses: actions/download-artifact@v8
               with:
-                  pattern: spoti-*.tar.zst
+                  pattern: spoti-*
                   path: build/release
                   merge-multiple: true
             - name: rename assets
@@ -39,9 +39,12 @@ jobs:
                   for platform in linux-x64 linux-arm64 macos-arm64 windows-x64; do
                     mv build/release/spoti-$platform-*.tar.zst build/release/spoti-$platform.tar.zst
                   done
+                  for arch in amd64 arm64; do
+                    mv build/release/spoti-linux-$arch-*.deb build/release/spoti-linux-$arch.deb
+                  done
             - uses: hyperpuncher/release-notes@v1
               id: notes
-            - run: gh release create "$GITHUB_REF_NAME" build/release/spoti-*.tar.zst --verify-tag --title "$GITHUB_REF_NAME" --notes-file "${{ steps.notes.outputs.path }}"
+            - run: gh release create "$GITHUB_REF_NAME" build/release/spoti-*.tar.zst build/release/spoti-*.deb --verify-tag --title "$GITHUB_REF_NAME" --notes-file "${{ steps.notes.outputs.path }}"
 
     aur:
         needs: release
