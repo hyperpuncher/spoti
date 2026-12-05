@@ -2,6 +2,9 @@
 // Source: https://crates.io/crates/shannon/0.2.0 ; see LICENSE.
 package shannon
 
+import "core:encoding/endian"
+import "core:math/bits"
+
 N :: 16
 KEYP :: 13
 INITKONST :: u32(0x6996c53a)
@@ -16,24 +19,22 @@ Cipher :: struct {
 	bits_left:  int,
 }
 
-rotate :: proc(w: u32, n: u32) -> u32 {return w << n | w >> (32 - n)}
-
 sbox1 :: proc(input: u32) -> u32 {
 	w := input
-	w ~= rotate(w, 5) | rotate(w, 7)
-	w ~= rotate(w, 19) | rotate(w, 22)
+	w ~= bits.rotate_left32(w, 5) | bits.rotate_left32(w, 7)
+	w ~= bits.rotate_left32(w, 19) | bits.rotate_left32(w, 22)
 	return w
 }
 
 sbox2 :: proc(input: u32) -> u32 {
 	w := input
-	w ~= rotate(w, 7) | rotate(w, 22)
-	w ~= rotate(w, 5) | rotate(w, 19)
+	w ~= bits.rotate_left32(w, 7) | bits.rotate_left32(w, 22)
+	w ~= bits.rotate_left32(w, 5) | bits.rotate_left32(w, 19)
 	return w
 }
 
 cycle :: proc(c: ^Cipher) {
-	t := sbox1(c.r[12] ~ c.r[13] ~ c.konst) ~ rotate(c.r[0], 1)
+	t := sbox1(c.r[12] ~ c.r[13] ~ c.konst) ~ bits.rotate_left32(c.r[0], 1)
 	for i in 1 ..< N {c.r[i - 1] = c.r[i]}
 	c.r[N - 1] = t
 	t = sbox2(c.r[2] ~ c.r[15])
@@ -73,7 +74,8 @@ new :: proc(key: []u8) -> Cipher {
 nonce :: proc(c: ^Cipher, value: u32) {
 	c.r = c.initial
 	c.konst = INITKONST
-	bytes := [4]u8{u8(value >> 24), u8(value >> 16), u8(value >> 8), u8(value)}
+	bytes: [4]u8
+	endian.unchecked_put_u32be(bytes[:], value)
 	load_key(c, bytes[:])
 	c.konst = c.r[0]
 	c.bits_left = 0
@@ -115,11 +117,7 @@ process :: proc(c: ^Cipher, data: []u8, decrypt: bool) {
 	}
 	for at + 4 <= len(data) {
 		cycle(c)
-		word :=
-			u32(data[at]) |
-			u32(data[at + 1]) << 8 |
-			u32(data[at + 2]) << 16 |
-			u32(data[at + 3]) << 24
+		word := endian.unchecked_get_u32le(data[at:])
 		if decrypt {
 			word ~= c.stream
 			mac_word(c, word)
@@ -127,7 +125,7 @@ process :: proc(c: ^Cipher, data: []u8, decrypt: bool) {
 			mac_word(c, word)
 			word ~= c.stream
 		}
-		for i in 0 ..< 4 {data[at + i] = u8(word >> u32(8 * i))}
+		endian.unchecked_put_u32le(data[at:], word)
 		at += 4
 	}
 	if at < len(data) {
@@ -153,5 +151,7 @@ finish :: proc(c: ^Cipher) -> [4]u8 {
 	for i in 0 ..< N {c.r[i] ~= c.crc[i]}
 	diffuse(c)
 	cycle(c)
-	return {u8(c.stream), u8(c.stream >> 8), u8(c.stream >> 16), u8(c.stream >> 24)}
+	mac: [4]u8
+	endian.unchecked_put_u32le(mac[:], c.stream)
+	return mac
 }

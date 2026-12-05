@@ -1,6 +1,7 @@
 package ap
 
 import "core:crypto"
+import "core:encoding/endian"
 import "core:net"
 import "core:sync"
 import "core:time"
@@ -59,7 +60,7 @@ handshake :: proc(socket: net.TCP_Socket, cancel: ^bool = nil) -> (Session_Keys,
 
 	header: [4]u8
 	if !read_full(socket, header[:], cancel) {return {}, .Transport}
-	size := u32(header[0]) << 24 | u32(header[1]) << 16 | u32(header[2]) << 8 | u32(header[3])
+	size := endian.unchecked_get_u32be(header[:])
 	if size < 4 || size > MAX_FRAME_SIZE {return {}, .Bad_Frame}
 	reply := make([]u8, int(size))
 	defer delete(reply)

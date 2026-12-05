@@ -1,16 +1,16 @@
 package ap
 
+import "core:encoding/endian"
+
 // Audio-key request is file ID (20 bytes), track GID (16 bytes), a big-endian
 // sequence (4 bytes), then two zero bytes. AP commands: 0x0c request,
 // 0x0d key, 0x0e refusal. Keys must never be printed or stored on disk.
 request_audio_key :: proc(file_id: [20]u8, track_id: [16]u8, sequence: u32) -> [42]u8 {
 	packet: [42]u8
-	for i in 0 ..< 20 {packet[i] = file_id[i]}
-	for i in 0 ..< 16 {packet[i + 20] = track_id[i]}
-	packet[36] = u8(sequence >> 24)
-	packet[37] = u8(sequence >> 16)
-	packet[38] = u8(sequence >> 8)
-	packet[39] = u8(sequence)
+	file, track := file_id, track_id
+	copy(packet[:20], file[:])
+	copy(packet[20:36], track[:])
+	endian.unchecked_put_u32be(packet[36:], sequence)
 	return packet
 }
 
@@ -29,7 +29,7 @@ read_audio_key :: proc(
 	result: Audio_Key_Result,
 ) {
 	if len(packet) < 4 {return {}, .Invalid}
-	sequence := u32(packet[0]) << 24 | u32(packet[1]) << 16 | u32(packet[2]) << 8 | u32(packet[3])
+	sequence := endian.unchecked_get_u32be(packet[:4])
 	if sequence != expected_sequence {return {}, .Invalid}
 	switch command {
 	case 0x0d:

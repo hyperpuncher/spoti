@@ -88,8 +88,7 @@ open_disk_cache :: proc(
 	name := hex.encode(file_id[:])
 	defer delete(name)
 	cache.path = fmt.aprintf("%s/%s.audio", cache.directory, string(name))
-	sync.mutex_lock(&cache_mutex)
-	defer sync.mutex_unlock(&cache_mutex)
+	sync.mutex_guard(&cache_mutex)
 	cache_protect(cache.path)
 	file, err := os.open(cache.path, {.Read, .Write}, os.perm(0o600))
 	if err != nil {return cache}
@@ -136,8 +135,7 @@ disk_cache_complete :: proc(
 }
 
 close_disk_cache :: proc(cache: ^Disk_Cache) {
-	sync.mutex_lock(&cache_mutex)
-	defer sync.mutex_unlock(&cache_mutex)
+	sync.mutex_guard(&cache_mutex)
 	if cache.file != nil {os.close(cache.file)}
 	if cache.path != "" {cache_unprotect(cache.path)}
 	delete(cache.blocks)

@@ -59,7 +59,8 @@ decode_token :: proc(
 	}
 	if require_scope || len(reply.scope) > 0 {
 		found := false
-		for scope in strings.split(reply.scope, " ", context.temp_allocator) {
+		scopes := reply.scope
+		for scope in strings.split_iterator(&scopes, " ") {
 			if scope == required_scope {found = true; break}
 		}
 		if !found {return {}, .Rejected}

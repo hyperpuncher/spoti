@@ -3,6 +3,7 @@
 // No network, authentication, or encryption happens in this package.
 package ap
 
+import "core:encoding/endian"
 import varint "core:encoding/varint"
 
 Frame_Status :: enum {
@@ -25,7 +26,9 @@ frame_plaintext :: proc(payload: []u8, client_hello: bool) -> [dynamic]u8 {
 	if client_hello {
 		append(&frame, 0, 4)
 	}
-	append(&frame, u8(size >> 24), u8(size >> 16), u8(size >> 8), u8(size))
+	size_bytes: [4]u8
+	endian.unchecked_put_u32be(size_bytes[:], size)
+	append(&frame, ..size_bytes[:])
 	append(&frame, ..payload)
 	return frame
 }
@@ -50,11 +53,7 @@ parse_plaintext :: proc(
 	if len(input) < offset + 4 {
 		return nil, 0, .Incomplete
 	}
-	size :=
-		u32(input[offset]) << 24 |
-		u32(input[offset + 1]) << 16 |
-		u32(input[offset + 2]) << 8 |
-		u32(input[offset + 3])
+	size := endian.unchecked_get_u32be(input[offset:])
 	if size < u32(offset + 4) || size > MAX_FRAME_SIZE {
 		return nil, 0, .Invalid
 	}

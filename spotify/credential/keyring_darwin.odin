@@ -59,8 +59,7 @@ keychain_query :: proc(slot: Slot) -> cf.MutableDictionaryRef {
 }
 
 load :: proc(slot: Slot = .Playback) -> (token: string, found: bool) {
-	sync.mutex_lock(&keychain_mutex)
-	defer sync.mutex_unlock(&keychain_mutex)
+	sync.mutex_guard(&keychain_mutex)
 	entry := &keychain_cache[slot]
 	if len(entry^) > 0 {return strings.clone(entry^), true}
 	query := keychain_query(slot)
@@ -81,8 +80,7 @@ load :: proc(slot: Slot = .Playback) -> (token: string, found: bool) {
 
 save :: proc(token: string, slot: Slot = .Playback) -> bool {
 	if len(token) == 0 || strings.contains(token, "\x00") {return false}
-	sync.mutex_lock(&keychain_mutex)
-	defer sync.mutex_unlock(&keychain_mutex)
+	sync.mutex_guard(&keychain_mutex)
 	entry := &keychain_cache[slot]
 	// A refresh can return the same token; do not ask for write access again.
 	if entry^ == token {return true}
@@ -128,8 +126,7 @@ save :: proc(token: string, slot: Slot = .Playback) -> bool {
 }
 
 clear :: proc(slot: Slot = .Playback) -> bool {
-	sync.mutex_lock(&keychain_mutex)
-	defer sync.mutex_unlock(&keychain_mutex)
+	sync.mutex_guard(&keychain_mutex)
 	entry := &keychain_cache[slot]
 	query := keychain_query(slot)
 	if query == nil {return false}

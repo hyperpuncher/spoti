@@ -11,6 +11,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -222,12 +223,11 @@ state_collection_preview :: proc(app_state: ^State, client: ^library.Client) -> 
 }
 
 state_is_pinned :: proc(app_state: ^State, uri: string) -> bool {
-	for pinned in app_state.pinned {if pinned == uri {return true}}
-	return false
+	return slice.contains(app_state.pinned[:], uri)
 }
 
 state_rank :: proc(list: [dynamic]string, uri: string) -> int {
-	for entry, index in list {if entry == uri {return index}}
+	if index, found := slice.linear_search(list[:], uri); found {return index}
 	return max(int)
 }
 

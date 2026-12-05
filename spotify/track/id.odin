@@ -5,13 +5,9 @@ import "core:strings"
 // Spotify track IDs are 22 base-62 digits encoding a 128-bit identifier.
 // Accept the URL the user supplied or its equivalent spotify:track: URI.
 parse_id :: proc(input: string) -> (raw: [16]u8, ok: bool) {
-	id := input
-	if strings.has_prefix(input, "https://open.spotify.com/track/") {
-		id = input[len("https://open.spotify.com/track/"):]
-	} else if strings.has_prefix(input, "spotify:track:") {
-		id = input[len("spotify:track:"):]
-	}
-	if question := strings.index_byte(id, '?'); question != -1 {id = id[:question]}
+	id := strings.trim_prefix(input, "https://open.spotify.com/track/")
+	if len(id) == len(input) {id = strings.trim_prefix(input, "spotify:track:")}
+	id, _, _ = strings.partition(id, "?")
 	if len(id) != 22 {return {}, false}
 	value: u128
 	for ch in transmute([]u8)id {
@@ -29,8 +25,7 @@ parse_id :: proc(input: string) -> (raw: [16]u8, ok: bool) {
 		if value > (max(u128) - digit) / 62 {return {}, false}
 		value = value * 62 + digit
 	}
-	for i in 0 ..< 16 {raw[i] = u8(value >> u128(8 * (15 - i)))}
-	return raw, true
+	return transmute([16]u8)u128be(value), true
 }
 
 BASE62_ALPHABET :: "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -39,8 +34,7 @@ BASE62_ALPHABET :: "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWX
 // dashboard shows. Artist and album GIDs from AP metadata become playable
 // URIs through this; unknown bytes never appear in a URI.
 base62_id :: proc(raw: [16]u8, allocator := context.allocator) -> string {
-	value: u128
-	for b in raw {value = value << 8 | u128(b)}
+	value := u128(transmute(u128be)raw)
 	alphabet := BASE62_ALPHABET
 	digits: [22]u8
 	for i := 21; i >= 0; i -= 1 {

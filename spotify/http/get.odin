@@ -59,15 +59,13 @@ read_headers :: proc "c" (input: [^]u8, size, count: c.size_t, user: rawptr) -> 
 
 parse_content_range :: proc(value: string) -> Range_Info {
 	if !strings.has_prefix(value, "bytes ") {return {}}
-	parts := strings.split(value[6:], "/")
-	defer delete(parts)
-	if len(parts) != 2 {return {}}
-	bounds := strings.split(parts[0], "-")
-	defer delete(bounds)
-	if len(bounds) != 2 {return {}}
-	start, a := range_number(bounds[0])
-	end, b := range_number(bounds[1])
-	total, c := range_number(parts[1])
+	bounds, slash, total_text := strings.partition(value[6:], "/")
+	if slash == "" {return {}}
+	start_text, dash, end_text := strings.partition(bounds, "-")
+	if dash == "" {return {}}
+	start, a := range_number(start_text)
+	end, b := range_number(end_text)
+	total, c := range_number(total_text)
 	if !a || !b || !c || end < start || total <= end {return {}}
 	return {start, end, total, true}
 }

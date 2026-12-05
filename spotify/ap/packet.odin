@@ -2,6 +2,7 @@ package ap
 
 import shannon "../shannon"
 import "core:crypto"
+import "core:encoding/endian"
 
 // Both directions start at nonce zero with independent Shannon keys.
 Packet_Cipher :: struct {
@@ -17,7 +18,10 @@ packet_cipher :: proc(key: []u8) -> Packet_Cipher {
 seal_packet :: proc(sender: ^Packet_Cipher, command: u8, payload: []u8) -> [dynamic]u8 {
 	if len(payload) > 65535 || sender.nonce == max(u32) {return nil}
 	packet := make([dynamic]u8, 0, 3 + len(payload) + 4)
-	append(&packet, command, u8(len(payload) >> 8), u8(len(payload)))
+	header: [3]u8
+	header[0] = command
+	endian.unchecked_put_u16be(header[1:], u16(len(payload)))
+	append(&packet, ..header[:])
 	append(&packet, ..payload)
 	shannon.nonce(&sender.cipher, sender.nonce)
 	shannon.encrypt(&sender.cipher, packet[:])
@@ -41,7 +45,7 @@ open_header :: proc(
 	header := encrypted_header
 	shannon.nonce(&receiver.cipher, receiver.nonce)
 	shannon.decrypt(&receiver.cipher, header[:])
-	return header[0], int(header[1]) << 8 | int(header[2]), true
+	return header[0], int(endian.unchecked_get_u16be(header[1:])), true
 }
 
 open_payload :: proc(receiver: ^Packet_Cipher, encrypted_payload: []u8, mac: []u8) -> bool {
