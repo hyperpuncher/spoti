@@ -105,11 +105,11 @@ jobs:
           release: ${{ env.ODIN_RELEASE }}
       - name: build vendor stb
         run: '"$(odin root)/vendor/stb/src/build_stb.sh"'
-      - name: test native text, credentials, audio, and image codecs
+      - name: test native text, HTTP, audio, and image codecs
         run: |
           just _prepare
           odin test ui -define:ODIN_TEST_THREADS=1 -extra-linker-flags:"-L$(brew --prefix)/lib"
-          odin test spotify/credential
+          odin test spotify/http -extra-linker-flags:"-L$(brew --prefix curl)/lib"
           odin test spotify/audio -extra-linker-flags:"-L$(brew --prefix curl)/lib"
           odin test spotify/artwork -extra-linker-flags:"-L$(brew --prefix)/lib"
           odin test . -define:ODIN_TEST_NAMES=main.svg_icons_decode_to_white_tint_masks -extra-linker-flags:"-L$(brew --prefix curl)/lib -L$(brew --prefix)/lib"
