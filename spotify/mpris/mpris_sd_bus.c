@@ -6,11 +6,15 @@
 //
 // All sd-bus calls happen on one worker thread; the main thread only touches
 // the guarded state below. Remote commands are queued here and wake the UI.
+#include <poll.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <systemd/sd-bus.h>
+#include <time.h>
+#include <unistd.h>
 
 #define SPOTI_MPRIS_NAME "org.mpris.MediaPlayer2.spoti"
 #define SPOTI_MPRIS_PATH "/org/mpris/MediaPlayer2"
@@ -33,8 +37,16 @@ enum {
 };
 
 static sd_bus *mpris_bus;
+static int mpris_wake_fd = -1;
 static spoti_mpris_wake mpris_wake;
 static void *mpris_wake_userdata;
+
+void spoti_mpris_notify(void) {
+	if (mpris_wake_fd < 0) {return;}
+	uint64_t one = 1;
+	ssize_t ignored = write(mpris_wake_fd, &one, sizeof one);
+	(void)ignored;
+}
 
 static atomic_flag mpris_lock = ATOMIC_FLAG_INIT;
 
@@ -292,7 +304,10 @@ int spoti_mpris_start(void) {
 		mpris_bus, NULL, SPOTI_MPRIS_PATH, SPOTI_MPRIS_PLAYER, player_vtable, NULL
 	);
 	if (r < 0) {return r;}
-	return sd_bus_request_name(mpris_bus, SPOTI_MPRIS_NAME, 0);
+	r = sd_bus_request_name(mpris_bus, SPOTI_MPRIS_NAME, 0);
+	if (r < 0) {return r;}
+	mpris_wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+	return 0;
 }
 
 void spoti_mpris_set_wake(spoti_mpris_wake wake, void *userdata) {
@@ -301,6 +316,10 @@ void spoti_mpris_set_wake(spoti_mpris_wake wake, void *userdata) {
 }
 
 void spoti_mpris_stop(void) {
+	if (mpris_wake_fd >= 0) {
+		close(mpris_wake_fd);
+		mpris_wake_fd = -1;
+	}
 	mpris_bus = sd_bus_flush_close_unref(mpris_bus);
 	mpris_wake = NULL;
 }
@@ -336,7 +355,32 @@ void spoti_mpris_service(void) {
 
 int spoti_mpris_wait(int64_t timeout_us) {
 	if (mpris_bus == NULL) {return -1;}
-	return sd_bus_wait(mpris_bus, (uint64_t)timeout_us);
+	if (mpris_wake_fd < 0) {
+		return sd_bus_wait(mpris_bus, (uint64_t)(timeout_us >= 0 ? timeout_us : 100000));
+	}
+	int bus_fd = sd_bus_get_fd(mpris_bus);
+	int bus_events = sd_bus_get_events(mpris_bus);
+	if (bus_fd < 0 || bus_events < 0) {return -1;}
+	uint64_t bus_timeout = UINT64_MAX;
+	sd_bus_get_timeout(mpris_bus, &bus_timeout);
+	int timeout_ms = timeout_us >= 0 ? (int)((timeout_us + 999) / 1000) : -1;
+	if (bus_timeout != UINT64_MAX) {
+		struct timespec now;
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		uint64_t now_us = (uint64_t)now.tv_sec * 1000000ULL + (uint64_t)(now.tv_nsec / 1000);
+		int bus_ms = bus_timeout <= now_us ? 0 : (int)((bus_timeout - now_us + 999) / 1000);
+		if (timeout_ms < 0 || bus_ms < timeout_ms) {timeout_ms = bus_ms;}
+	}
+	struct pollfd fds[2] = {
+		{.fd = bus_fd, .events = (short)bus_events},
+		{.fd = mpris_wake_fd, .events = POLLIN},
+	};
+	int r = poll(fds, 2, timeout_ms);
+	if (r > 0 && (fds[1].revents & POLLIN)) {
+		uint64_t drained;
+		while (read(mpris_wake_fd, &drained, sizeof drained) > 0) {}
+	}
+	return r;
 }
 
 int spoti_mpris_take_command(int *command, int64_t *value) {
@@ -366,6 +410,7 @@ void spoti_mpris_set_track(
 	state.duration_us = duration_us;
 	changed_pending = 1;
 	unlock_state();
+	spoti_mpris_notify();
 }
 
 void spoti_mpris_set_status(
@@ -382,6 +427,7 @@ void spoti_mpris_set_status(
 	state.volume = volume;
 	changed_pending = 1;
 	unlock_state();
+	spoti_mpris_notify();
 }
 
 void spoti_mpris_set_position(int64_t position_us) {
@@ -395,4 +441,5 @@ void spoti_mpris_seeked(int64_t position_us) {
 	seeked_us = position_us;
 	seeked_pending = 1;
 	unlock_state();
+	spoti_mpris_notify();
 }

@@ -47,28 +47,40 @@ ws_close :: proc(socket: ^WebSocket) {
 	socket^ = {}
 }
 
-// ready=false is a nonblocking wait, ok=false means reconnect. A message
-// remains valid until the next receive. Control frames never enter it.
+// Underlying OS socket fd for poll(2) waiting between WebSocket reads.
+ws_socket :: proc(socket: ^WebSocket) -> (fd: i64, ok: bool) {
+	if socket.handle == nil {return -1, false}
+	sock: curl.socket_t = curl.SOCKET_BAD
+	if curl.easy_getinfo(socket.handle, .ACTIVESOCKET, &sock) != .E_OK || sock == curl.SOCKET_BAD {
+		return -1, false
+	}
+	return i64(sock), true
+}
+
+// ready=false means the socket drained to E_AGAIN; ok=false means reconnect.
+// A message remains valid until the next receive. Control frames never enter it.
 ws_read :: proc(socket: ^WebSocket) -> (body: []u8, ready, ok: bool) {
 	buffer: [16384]u8
-	count: uint
-	frame: ^curl.ws_frame
-	code := curl.ws_recv(socket.handle, raw_data(buffer[:]), uint(len(buffer)), &count, &frame)
-	if code == .E_AGAIN {return nil, false, true}
-	if code != .E_OK || frame == nil {return nil, false, false}
-	if .CLOSE in frame.flags {return nil, false, false}
-	if .PONG in frame.flags {socket.last_pong = time.now()}
-	if .PING in frame.flags || .PONG in frame.flags {return nil, false, true}
-	if .TEXT not_in frame.flags ||
-	   count > uint(WS_LIMIT - len(socket.message)) ||
-	   frame.bytesleft >
-		   i64(WS_LIMIT - len(socket.message) - int(count)) {return nil, false, false}
-	append(&socket.message, ..buffer[:int(count)])
-	if frame.bytesleft != 0 || .CONT in frame.flags {return nil, false, true}
-	body = socket.message[:]
-	// Retain the bytes for the caller, but overwrite them on the next read.
-	clear(&socket.message)
-	return body, true, true
+	for {
+		count: uint
+		frame: ^curl.ws_frame
+		code := curl.ws_recv(socket.handle, raw_data(buffer[:]), uint(len(buffer)), &count, &frame)
+		if code == .E_AGAIN {return nil, false, true}
+		if code != .E_OK || frame == nil {return nil, false, false}
+		if .CLOSE in frame.flags {return nil, false, false}
+		if .PONG in frame.flags {socket.last_pong = time.now()}
+		if .PING in frame.flags || .PONG in frame.flags {continue}
+		if .TEXT not_in frame.flags ||
+		   count > uint(WS_LIMIT - len(socket.message)) ||
+		   frame.bytesleft >
+			   i64(WS_LIMIT - len(socket.message) - int(count)) {return nil, false, false}
+		append(&socket.message, ..buffer[:int(count)])
+		if frame.bytesleft != 0 || .CONT in frame.flags {continue}
+		body = socket.message[:]
+		// Retain the bytes for the caller, but overwrite them on the next read.
+		clear(&socket.message)
+		return body, true, true
+	}
 }
 
 ws_write :: proc(socket: ^WebSocket, body: []u8, cancel: ^bool, ping: bool = false) -> bool {

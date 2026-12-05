@@ -38,6 +38,8 @@ set_device_id :: proc(id: string) {
 
 connection: AP_Connection
 connection_mutex: sync.Mutex
+connection_idle_mutex: sync.Mutex
+connection_idle_cond: sync.Cond
 connection_worker: ^thread.Thread
 connection_stop: bool
 // CountryCode can arrive while library workers read it. Pack both letters
@@ -78,9 +80,16 @@ close_connection :: proc(c: ^AP_Connection) {
 	crypto.zero_explicit(c, size_of(c^))
 }
 
+wake_connection_idle :: proc() {
+	sync.mutex_lock(&connection_idle_mutex)
+	sync.cond_signal(&connection_idle_cond)
+	sync.mutex_unlock(&connection_idle_mutex)
+}
+
 clear_connection :: proc() {
 	// Called only after the playback and library workers have joined.
 	sync.atomic_store(&connection_stop, true)
+	wake_connection_idle()
 	if connection_worker != nil {
 		thread.destroy(connection_worker)
 		connection_worker = nil
@@ -146,11 +155,27 @@ poll_connection :: proc(c: ^AP_Connection, stop: ^bool) {
 
 connection_idle :: proc(_: rawptr) {
 	for !cancelled(&connection_stop) {
+		connected := false
 		if sync.try_lock(&connection_mutex) {
-			defer sync.unlock(&connection_mutex)
 			poll_connection(&connection, &connection_stop)
+			connected = connection.connected
+			sync.unlock(&connection_mutex)
+		} else {
+			connected = true
 		}
-		time.sleep(100 * time.Millisecond)
+		sync.mutex_lock(&connection_idle_mutex)
+		if !cancelled(&connection_stop) {
+			if connected {
+				_ = sync.cond_wait_with_timeout(
+					&connection_idle_cond,
+					&connection_idle_mutex,
+					time.Second,
+				)
+			} else {
+				sync.cond_wait(&connection_idle_cond, &connection_idle_mutex)
+			}
+		}
+		sync.mutex_unlock(&connection_idle_mutex)
 	}
 }
 
@@ -197,6 +222,7 @@ connect_connection :: proc(c: ^AP_Connection, access: string, cancel: ^bool) -> 
 	if kind != .Welcome {fmt.eprintln("AP login refused or invalid:", failure); return false}
 	c.username = strings.clone(username)
 	c.connected, c.broken = true, false
+	wake_connection_idle()
 	c.keep_alive = .Ping
 	c.deadline = time.tick_add(time.tick_now(), 20 * time.Second)
 	ok = true

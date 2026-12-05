@@ -14,6 +14,7 @@ foreign sd_bus {
 	spoti_mpris_start :: proc() -> i32 ---
 	spoti_mpris_set_wake :: proc(wake: proc "c" (userdata: rawptr), userdata: rawptr) ---
 	spoti_mpris_stop :: proc() ---
+	spoti_mpris_notify :: proc() ---
 	spoti_mpris_service :: proc() ---
 	spoti_mpris_wait :: proc(timeout_us: i64) -> i32 ---
 	spoti_mpris_take_command :: proc(command: ^i32, value: ^i64) -> i32 ---
@@ -32,7 +33,8 @@ quit: bool
 service :: proc() {
 	for !sync.atomic_load(&quit) {
 		spoti_mpris_service()
-		spoti_mpris_wait(100_000)
+		if sync.atomic_load(&quit) {break}
+		spoti_mpris_wait(-1)
 	}
 }
 
@@ -99,6 +101,7 @@ seeked :: proc(position_ms: int) {
 
 close :: proc() {
 	sync.atomic_store(&quit, true)
+	spoti_mpris_notify()
 	if worker != nil {
 		thread.destroy(worker)
 		worker = nil
