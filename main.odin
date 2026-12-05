@@ -457,6 +457,7 @@ App :: struct {
 	selected:               string,
 	player_cover:           string,
 	displayed_cover:        string,
+	footer_uri:             string, // URI currently matched by title/artist/displayed_cover
 	play_queue:             [dynamic]Play_Item,
 	play_index:             int,
 	queue_detail:           string,
@@ -666,6 +667,8 @@ main :: proc() {
 	replace_string(&title, played.title)
 	replace_string(&artist, played.artist)
 	replace_string(&player_cover, played.cover)
+	replace_string(&displayed_cover, played.cover)
+	replace_string(&footer_uri, selected)
 	restore_pending = len(app_state.last_collection) > 0
 	button_anims = make(map[u32]Button_Fx)
 	defer {
@@ -695,6 +698,7 @@ main :: proc() {
 		delete(selected)
 		delete(player_cover)
 		delete(displayed_cover)
+		delete(footer_uri)
 		free_play_queue(&play_queue)
 		delete(queue_detail)
 		ui.editor_destroy(&editor)
@@ -1018,6 +1022,7 @@ app_playback :: proc(app: ^App, frame: ^Frame) {
 					play_queue[play_index].duration_ms = packet.duration_ms
 				}
 				replace_string(&artist, ready_artist)
+				replace_string(&footer_uri, selected)
 				duration_ms = packet.duration_ms
 				stage = .Buffering
 			case .Audio:
@@ -1075,11 +1080,14 @@ app_playback :: proc(app: ^App, frame: ^Frame) {
 					play_index, play_after_stop = 0, true
 				}
 				if play_after_stop {
-					_ = select_play_item(play_queue[:], play_index, &selected, &player_cover)
+					_ = app_select_play_item(app, play_index)
 				} else {
 					replace_string(&selected, "")
 					replace_string(&title, "")
 					replace_string(&artist, "")
+					replace_string(&footer_uri, "")
+					replace_string(&player_cover, "")
+					replace_string(&displayed_cover, "")
 				}
 				start_paused, replay_pending, seek_dragging = false, false, false
 				seek_ms = 0
@@ -1098,17 +1106,10 @@ app_playback :: proc(app: ^App, frame: ^Frame) {
 	if finished && stage == .Playing && stream != nil && sdl.GetAudioStreamQueued(stream) == 0 {
 		stage = .Ended
 		if !seek_dragging {
-			if repeat ||
-			   advance_play_item(play_queue[:], &play_index, 1, &selected, &player_cover) {
+			if repeat || app_select_play_item(app, play_index + 1) {
 				replay_pending = true
 			} else if connect_repeat_context && len(play_queue) > 0 {
-				play_index = 0
-				replay_pending = select_play_item(
-					play_queue[:],
-					play_index,
-					&selected,
-					&player_cover,
-				)
+				replay_pending = app_select_play_item(app, 0)
 			} else {
 				app_finish_queue(app)
 			}
@@ -1251,23 +1252,24 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 		}
 	}
 	times: [2][16]u8
+	footer_synced := footer_uri == selected
 	shown_cover := footer_cover(app)
 	if !remote_control {
-		retain_player_cover(&displayed_cover, shown_cover, &textures)
+		if footer_synced {replace_string(&displayed_cover, shown_cover)}
 		shown_cover = displayed_cover
 	}
 	// The footer links the playing album and each known artist.
-	// The live queue is the truth, even when it links nothing; the
-	// persisted record only serves the queue-less resumed footer.
+	// Only expose live queue links when they belong to the displayed track,
+	// so cover, title and artist never split across a track change.
 	queue_at = play_index >= 0 && play_index < len(play_queue)
 	foot_album, foot_album_uri = "", ""
 	foot_artists = nil
 	if !remote_control {
-		if queue_at {
+		if queue_at && footer_synced {
 			item := play_queue[play_index]
 			foot_album, foot_album_uri = item.album, item.album_uri
 			foot_artists = item.artist_links
-		} else {
+		} else if !queue_at {
 			played := &app_state.last_played
 			foot_album, foot_album_uri = played.album, played.album_uri
 			if played.artist_uri != "" && artist == played.first_artist {

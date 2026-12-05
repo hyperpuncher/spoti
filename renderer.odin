@@ -5,7 +5,6 @@ import libc "core:c/libc"
 import "core:fmt"
 import "core:math"
 import "core:slice"
-import "core:strings"
 import diagnostic "diagnostic"
 import library "spotify/library"
 import ui "ui"
@@ -81,14 +80,6 @@ retint_fades :: proc(textures: ^Textures) {
 		if texture == nil {continue}
 		_ = sdl.SetTextureColorMod(texture, u8(theme.bg.r), u8(theme.bg.g), u8(theme.bg.b))
 	}
-}
-
-// Keep the previous artwork visible until the requested replacement is uploaded.
-retain_player_cover :: proc(displayed: ^string, desired: string, textures: ^Textures) {
-	if desired == displayed^ || textures.by_key[cover_key(desired)] == nil {return}
-	next := strings.clone(desired)
-	delete(displayed^)
-	displayed^ = next
 }
 
 retry_failed_covers :: proc(textures: ^Textures) {

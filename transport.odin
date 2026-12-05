@@ -183,10 +183,10 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			load_connect_queue(app, event.tracks[:])
 			replace_string(&queue_detail, "")
 			queue_rows = len(play_queue)
-			play_index = 0
-			track_selected = select_play_item(play_queue[:], play_index, &selected, &player_cover)
+			track_selected = app_select_play_item(app, 0)
 			incoming_load = track_selected
 			seek_ms, start_paused = event.position, event.paused
+			if footer_uri == selected && event.position > 0 {displayed_ms = event.position}
 			shuffle, repeat, connect_repeat_context =
 				event.shuffle, event.repeat_track, event.repeat_context
 			accepted = track_selected
@@ -320,8 +320,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		app_finish_queue(app)
 		restart_playback, seek_requested = false, false
 		space_pressed = false
-	} else if track_delta != 0 &&
-	   advance_play_item(play_queue[:], &play_index, track_delta, &selected, &player_cover) {
+	} else if track_delta != 0 && app_select_play_item(app, play_index + track_delta) {
 		restart_playback = true
 	}
 	if restart_playback {
@@ -410,12 +409,13 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		}
 	}
 	if mpris_active {
+		synced := footer_uri == selected && play_index >= 0 && play_index < len(play_queue)
 		mpris.update(
 			{
 				title = title,
 				artist = artist,
-				album = play_index >= 0 && play_index < len(play_queue) ? play_queue[play_index].album : "",
-				art_url = player_cover,
+				album = synced ? play_queue[play_index].album : "",
+				art_url = displayed_cover,
 				duration_ms = duration_ms,
 				position_ms = displayed_ms,
 				playing = stage == .Playing,

@@ -333,8 +333,8 @@ app_queue_detail :: proc(app: ^App, index: int) -> bool {
 	app.queue_rows = len(app.library_client.detail.rows)
 	stamp_play_queue(&app.queue_detail, &app.queue_gen, app.library_client.detail)
 	if app.library_client.detail.source == .Radio {app.shuffle = false}
-	app.play_index = app.shuffle ? reorder_play_queue(app.play_queue[:], index, true) : index
-	return select_play_item(app.play_queue[:], app.play_index, &app.selected, &app.player_cover)
+	chosen := app.shuffle ? reorder_play_queue(app.play_queue[:], index, true) : index
+	return app_select_play_item(app, chosen)
 }
 
 // The footer's single artist link: the first artist with a page. Search
@@ -408,6 +408,23 @@ select_play_item :: proc(items: []Play_Item, index: int, selected, cover: ^strin
 	return true
 }
 
+// Select a queue item and sync footer metadata immediately when the item
+// carries a title. Unresolved items (e.g. bare Connect URIs) keep the
+// previous footer metadata together until the Ready packet arrives.
+app_select_play_item :: proc(app: ^App, index: int) -> bool {
+	if !select_play_item(app.play_queue[:], index, &app.selected, &app.player_cover) {return false}
+	app.play_index = index
+	item := app.play_queue[index]
+	if item.name != "" {
+		replace_string(&app.title, item.name)
+		replace_string(&app.artist, item.artist)
+		replace_string(&app.footer_uri, item.uri)
+		app.duration_ms = item.duration_ms
+		app.displayed_ms = 0
+	}
+	return true
+}
+
 advance_play_item :: proc(
 	items: []Play_Item,
 	index: ^int,
@@ -429,12 +446,14 @@ app_finish_queue :: proc(app: ^App) {
 	app.finished, app.play_after_stop, app.replay_pending = false, false, false
 	app.seek_dragging, app.start_paused = false, false
 	app.seek_ms, app.displayed_ms = 0, 0
-	if select_play_item(app.play_queue[:], 0, &app.selected, &app.player_cover) {
-		app.play_index = 0
+	if app_select_play_item(app, 0) {
 		first := app.play_queue[0]
-		replace_string(&app.title, first.name)
-		replace_string(&app.artist, first.artist)
-		app.duration_ms = first.duration_ms
+		if first.name == "" {
+			replace_string(&app.title, "")
+			replace_string(&app.artist, "")
+			replace_string(&app.footer_uri, first.uri)
+			app.duration_ms = first.duration_ms
+		}
 	}
 	app.state_dirty = true
 	app.pending_redraw = true
@@ -508,8 +527,7 @@ app_gapless_boundary :: proc(app: ^App) {
 		diagnostic.write("playback gapless track no longer next; restarting")
 		clear_upcoming(app)
 		if index < 0 {app_finish_queue(app); return}
-		app.play_index = index
-		_ = select_play_item(app.play_queue[:], index, &app.selected, &app.player_cover)
+		_ = app_select_play_item(app, index)
 		app.seek_ms, app.start_paused = 0, false
 		app_stop_audio(app)
 		app.play_after_stop = true
@@ -522,6 +540,7 @@ app_gapless_boundary :: proc(app: ^App) {
 	item.duration_ms = app.upcoming.duration_ms
 	replace_string(&app.title, app.upcoming.name)
 	replace_string(&app.artist, item.artist)
+	replace_string(&app.footer_uri, item.uri)
 	app.duration_ms = app.upcoming.duration_ms
 	app.origin_frames = app.upcoming.boundary_frames - app.upcoming.base_frames
 	app.displayed_ms = 0

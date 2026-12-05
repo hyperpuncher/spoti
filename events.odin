@@ -235,10 +235,7 @@ app_events :: proc(app: ^App, frame: ^Frame) -> (bool, bool) {
 						if valid {
 							delete(selected)
 							selected = strings.clone(strings.trim_space(input))
-							delete(player_cover)
-							player_cover = {}
-							delete(displayed_cover)
-							displayed_cover = {}
+							replace_string(&player_cover, "")
 							free_play_queue(&play_queue)
 							delete(queue_detail)
 							queue_detail = ""

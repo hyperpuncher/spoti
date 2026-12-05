@@ -439,3 +439,59 @@ remote_volume_sends_only_the_newest_value_per_interval :: proc(t: ^testing.T) {
 	if len(second) == 1 {testing.expect_value(t, second[0], 40)}
 	testing.expect(t, !app.remote_volume_pending)
 }
+
+@(test)
+selecting_a_track_syncs_footer_title_artist_and_cover_together :: proc(t: ^testing.T) {
+	app := App {
+		play_index = -1,
+	}
+	defer {
+		delete(app.selected)
+		delete(app.title)
+		delete(app.artist)
+		delete(app.player_cover)
+		delete(app.footer_uri)
+		free_play_queue(&app.play_queue)
+	}
+	build_play_queue(
+		&app.play_queue,
+		[]library.Track_Row {
+			{
+				uri = "spotify:track:first",
+				name = "I Trust Percs",
+				artists = "distance",
+				duration_ms = 120_000,
+				image_small = "https://i.scdn.co/image/first",
+			},
+			{
+				uri = "spotify:track:second",
+				name = "NO DUBS",
+				artists = "Nosaint",
+				duration_ms = 180_000,
+				image_small = "https://i.scdn.co/image/second",
+			},
+			{uri = "spotify:track:bare", image_small = "https://i.scdn.co/image/bare"},
+		},
+	)
+	testing.expect(t, app_select_play_item(&app, 0))
+	testing.expect_value(t, app.title, "I Trust Percs")
+	testing.expect_value(t, app.artist, "distance")
+	testing.expect_value(t, app.player_cover, "https://i.scdn.co/image/first")
+	testing.expect_value(t, app.footer_uri, "spotify:track:first")
+	testing.expect_value(t, app.duration_ms, 120_000)
+
+	// Switching to another named track updates all footer fields together.
+	testing.expect(t, app_select_play_item(&app, 1))
+	testing.expect_value(t, app.title, "NO DUBS")
+	testing.expect_value(t, app.artist, "Nosaint")
+	testing.expect_value(t, app.player_cover, "https://i.scdn.co/image/second")
+	testing.expect_value(t, app.footer_uri, "spotify:track:second")
+	testing.expect_value(t, app.duration_ms, 180_000)
+
+	// An unresolved URI keeps the previous footer metadata intact until Ready.
+	testing.expect(t, app_select_play_item(&app, 2))
+	testing.expect_value(t, app.selected, "spotify:track:bare")
+	testing.expect_value(t, app.title, "NO DUBS")
+	testing.expect_value(t, app.artist, "Nosaint")
+	testing.expect_value(t, app.footer_uri, "spotify:track:second")
+}

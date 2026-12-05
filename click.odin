@@ -162,8 +162,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		} else if queue_open && hit("queue_panel", mouse_click) {
 			index := queue_item_at(play_index, visible.queue, mouse_click)
 			if index >= 0 && index < len(play_queue) {
-				play_index = index
-				track_selected = select_play_item(play_queue[:], index, &selected, &player_cover)
+				track_selected = app_select_play_item(app, index)
 				pending_redraw = true
 			}
 		} else if hit("toolbar_releases", mouse_click) {
@@ -300,14 +299,8 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 						queue_rows = len(display_page.items)
 						delete(queue_detail)
 						queue_detail = ""
-						play_index =
-							shuffle ? reorder_play_queue(play_queue[:], index, true) : index
-						track_selected = select_play_item(
-							play_queue[:],
-							play_index,
-							&selected,
-							&player_cover,
-						)
+						chosen := shuffle ? reorder_play_queue(play_queue[:], index, true) : index
+						track_selected = app_select_play_item(app, chosen)
 						handled = track_selected
 					} else {
 						handled = open_entry_page(&nav_ctx, entry)
