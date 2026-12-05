@@ -24,6 +24,12 @@ Text_Cache :: struct {
 	allocator: mem.Allocator,
 }
 
+Text_Color_Mode :: enum u8 {
+	Unknown,
+	Tintable,
+	Baked,
+}
+
 Text_Entry :: struct {
 	using key:                          Text_Key,
 	layout:                             ^native.Layout,
@@ -33,8 +39,29 @@ Text_Entry :: struct {
 	fit_valid:                          bool,
 	texture:                            ^sdl.Texture,
 	color:                              [3]u8,
+	color_mode:                         Text_Color_Mode,
 	image_x, image_y, image_w, image_h: f32,
 	bytes:                              int,
+}
+
+@(private = "file")
+is_ascii :: proc(s: string) -> bool {
+	for i in 0 ..< len(s) {
+		if s[i] >= 0x80 {return false}
+	}
+	return true
+}
+
+@(private = "file")
+image_has_color :: proc(image: native.Image) -> bool {
+	if image.pixels == nil {return false}
+	for y in 0 ..< int(image.height) {
+		row := image.pixels[y * int(image.stride):][:int(image.width) * 4]
+		for x := 0; x < len(row); x += 4 {
+			if row[x] != row[x + 1] || row[x + 1] != row[x + 2] {return true}
+		}
+	}
+	return false
 }
 
 cached_text :: proc(state: ^State, value: string, size: f32, font_id: u16 = 0) -> ^Text_Entry {
@@ -119,12 +146,27 @@ text :: proc(
 	if value == "" || state.renderer == nil {return}
 	entry := cached_text(state, value, size, font_id)
 	if entry == nil {return}
+	if entry.color_mode == .Unknown && is_ascii(value) {entry.color_mode = .Tintable}
 	rgb := [3]u8{color.r, color.g, color.b}
-	if entry.texture == nil || entry.color != rgb {
+	if entry.texture == nil || (entry.color_mode == .Baked && entry.color != rgb) {
 		drop_text_texture(state, entry)
-		image := native.render(entry.layout, color.r, color.g, color.b)
-		defer native.free_image(image)
+		render_rgb := entry.color_mode == .Baked ? rgb : [3]u8{255, 255, 255}
+		image := native.render(entry.layout, render_rgb[0], render_rgb[1], render_rgb[2])
 		if image.pixels == nil {return}
+		if entry.color_mode == .Unknown {
+			if image_has_color(image) {
+				entry.color_mode = .Baked
+				if rgb != ([3]u8{255, 255, 255}) {
+					native.free_image(image)
+					render_rgb = rgb
+					image = native.render(entry.layout, rgb[0], rgb[1], rgb[2])
+					if image.pixels == nil {return}
+				}
+			} else {
+				entry.color_mode = .Tintable
+			}
+		}
+		defer native.free_image(image)
 		texture := sdl.CreateTexture(state.renderer, .ARGB8888, .STATIC, image.width, image.height)
 		if texture == nil {return}
 		if !sdl.UpdateTexture(texture, nil, image.pixels, image.stride) ||
@@ -132,7 +174,7 @@ text :: proc(
 			sdl.DestroyTexture(texture)
 			return
 		}
-		entry.texture, entry.color = texture, rgb
+		entry.texture, entry.color = texture, render_rgb
 		entry.image_x, entry.image_y = f32(image.x), f32(image.y)
 		entry.image_w, entry.image_h = f32(image.width), f32(image.height)
 		entry.bytes = int(image.stride) * int(image.height)
@@ -141,8 +183,16 @@ text :: proc(
 	pen_x, pen_y := x, y
 	if ink_bounds {pen_x -= entry.metrics.ink.x; pen_y -= entry.metrics.ink.y}
 	// Premultiplied textures must modulate both RGB and alpha for opacity.
-	// Never tint emoji with the label foreground: its RGB is baked by the backend.
-	_ = sdl.SetTextureColorMod(entry.texture, color.a, color.a, color.a)
+	// Monochrome text renders once in white and tints on the GPU; color emoji
+	// keep their baked RGB so tinting never discolors them.
+	if entry.color_mode == .Tintable {
+		mod_r := u8((u32(color.r) * u32(color.a) + 127) / 255)
+		mod_g := u8((u32(color.g) * u32(color.a) + 127) / 255)
+		mod_b := u8((u32(color.b) * u32(color.a) + 127) / 255)
+		_ = sdl.SetTextureColorMod(entry.texture, mod_r, mod_g, mod_b)
+	} else {
+		_ = sdl.SetTextureColorMod(entry.texture, color.a, color.a, color.a)
+	}
 	_ = sdl.SetTextureAlphaMod(entry.texture, color.a)
 	rect := sdl.FRect {
 		math.round(pen_x + entry.image_x),

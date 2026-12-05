@@ -2,8 +2,71 @@
 #include <pango/pangocairo.h>
 #include <string.h>
 
-struct St_Engine { PangoFontMap *map; PangoContext *context; };
-struct St_Layout { PangoLayout *value; int length; };
+#define ST_FONT_CACHE_MAX 16
+
+typedef struct {
+	float size;
+	int weight;
+	PangoFontDescription *desc;
+	int ellipsis_pango;
+	int has_ellipsis;
+} St_Font_Slot;
+
+struct St_Engine {
+	PangoFontMap *map;
+	PangoContext *context;
+	St_Font_Slot fonts[ST_FONT_CACHE_MAX];
+	int font_count;
+};
+struct St_Layout {
+	St_Engine *engine;
+	PangoLayout *value;
+	float size;
+	int weight;
+	int length;
+};
+
+static St_Font_Slot *st_font_slot(St_Engine *engine, float size, int weight) {
+	for (int i = 0; i < engine->font_count; i++) {
+		if (engine->fonts[i].size == size && engine->fonts[i].weight == weight) {
+			return &engine->fonts[i];
+		}
+	}
+	int slot_idx = engine->font_count;
+	if (slot_idx >= ST_FONT_CACHE_MAX) {
+		slot_idx = ST_FONT_CACHE_MAX - 1;
+		pango_font_description_free(engine->fonts[slot_idx].desc);
+	} else {
+		engine->font_count++;
+	}
+	PangoFontDescription *desc = pango_font_description_new();
+	pango_font_description_set_family(desc, "Geist");
+	pango_font_description_set_absolute_size(desc, size * PANGO_SCALE);
+	pango_font_description_set_weight(desc, weight);
+	engine->fonts[slot_idx] = (St_Font_Slot){
+		.size = size,
+		.weight = weight,
+		.desc = desc,
+		.ellipsis_pango = 0,
+		.has_ellipsis = 0,
+	};
+	return &engine->fonts[slot_idx];
+}
+
+static int st_ellipsis_pango(St_Engine *engine, float size, int weight) {
+	St_Font_Slot *slot = st_font_slot(engine, size, weight);
+	if (!slot->has_ellipsis) {
+		PangoLayout *tmp = pango_layout_new(engine->context);
+		pango_layout_set_font_description(tmp, slot->desc);
+		pango_layout_set_text(tmp, "\xe2\x80\xa6", 3);
+		int width = 0;
+		pango_layout_get_size(tmp, &width, NULL);
+		g_object_unref(tmp);
+		slot->ellipsis_pango = width;
+		slot->has_ellipsis = 1;
+	}
+	return slot->ellipsis_pango;
+}
 
 St_Engine *st_open(const char *path) {
 	St_Engine *engine = calloc(1, sizeof(*engine));
@@ -28,6 +91,9 @@ St_Engine *st_open(const char *path) {
 
 void st_close(St_Engine *engine) {
 	if (!engine) return;
+	for (int i = 0; i < engine->font_count; i++) {
+		pango_font_description_free(engine->fonts[i].desc);
+	}
 	g_clear_object(&engine->context);
 	g_clear_object(&engine->map);
 	free(engine);
@@ -37,14 +103,13 @@ St_Layout *st_layout(St_Engine *engine, const char *text, int length, float size
 	if (!engine || length < 0 || !isfinite(size) || size <= 0 || !g_utf8_validate(text ? text : "", length, NULL)) return NULL;
 	St_Layout *layout = calloc(1, sizeof(*layout));
 	if (!layout) return NULL;
+	layout->engine = engine;
 	layout->value = pango_layout_new(engine->context);
+	layout->size = size;
+	layout->weight = weight;
 	layout->length = length;
-	PangoFontDescription *desc = pango_font_description_new();
-	pango_font_description_set_family(desc, "Geist");
-	pango_font_description_set_absolute_size(desc, size * PANGO_SCALE);
-	pango_font_description_set_weight(desc, weight);
-	pango_layout_set_font_description(layout->value, desc);
-	pango_font_description_free(desc);
+	St_Font_Slot *slot = st_font_slot(engine, size, weight);
+	pango_layout_set_font_description(layout->value, slot->desc);
 	pango_layout_set_text(layout->value, text ? text : "", length);
 	return layout;
 }
@@ -67,9 +132,43 @@ St_Metrics st_metrics(St_Layout *layout) {
 	};
 }
 
+static int st_is_simple_ltr(PangoLayout *layout) {
+	if (pango_layout_get_line_count(layout) != 1) return 0;
+	PangoLayoutLine *line = pango_layout_get_line_readonly(layout, 0);
+	if (!line) return 0;
+	for (GSList *node = line->runs; node; node = node->next) {
+		PangoLayoutRun *run = (PangoLayoutRun *)node->data;
+		if (run && (run->item->analysis.level & 1)) return 0;
+	}
+	return 1;
+}
+
 int st_fit(St_Layout *layout, float width) {
 	if (!isfinite(width) || width < 0) return -1;
 	if (st_metrics(layout).width <= width) return layout->length;
+	int limit = (int)floorf(width * PANGO_SCALE);
+	int ellipsis = st_ellipsis_pango(layout->engine, layout->size, layout->weight);
+	if (ellipsis > limit) return -1;
+	if (st_is_simple_ltr(layout->value)) {
+		int target = limit - ellipsis;
+		if (target <= 0) return 0;
+		PangoLayoutLine *line = pango_layout_get_line_readonly(layout->value, 0);
+		int index = 0, trailing = 0;
+		pango_layout_line_x_to_index(line, target, &index, &trailing);
+		if (index > layout->length) index = layout->length;
+		PangoRectangle pos;
+		pango_layout_get_cursor_pos(layout->value, index, &pos, NULL);
+		if (pos.x <= target && trailing > 0) {
+			const char *text = pango_layout_get_text(layout->value);
+			int next = (int)(g_utf8_offset_to_pointer(text + index, trailing) - text);
+			if (next <= layout->length) {
+				PangoRectangle next_pos;
+				pango_layout_get_cursor_pos(layout->value, next, &next_pos, NULL);
+				if (next_pos.x <= target) index = next;
+			}
+		}
+		return index;
+	}
 	PangoLayout *copy = pango_layout_copy(layout->value);
 	pango_layout_set_width(copy, (int)floorf(width * PANGO_SCALE));
 	pango_layout_set_ellipsize(copy, PANGO_ELLIPSIZE_END);

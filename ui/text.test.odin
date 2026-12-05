@@ -153,6 +153,10 @@ native_text_upload_preserves_color_emoji_and_premultiplied_opacity :: proc(t: ^t
 	}
 	testing.expect(t, halves[0] > halves[1], "native raster rows must be top-down")
 	text(&state, "F", 0, 0, 84, {255, 255, 255, 255})
+	letter_tex := letter.texture
+	// Monochrome text reuses one white texture across color changes.
+	text(&state, "F", 0, 0, 84, {30, 215, 96, 200})
+	testing.expect(t, letter_tex != nil && letter.texture == letter_tex)
 	text(&state, entry.value, 0, 0, 17.5, {235, 235, 235, 255})
 	_ = sdl.RenderPresent(state.renderer)
 	if !testing.expect(t, entry.texture != nil && letter.texture != nil) {return}
