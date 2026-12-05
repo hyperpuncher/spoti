@@ -15,8 +15,16 @@ queue_item_at :: proc(current: int, visible: Visible_Items, point: sdl.FPoint) -
 	return -1
 }
 
-queue_row :: proc(item: Play_Item, index: int, current: bool, width, d: f32, ui_state: ^ui.State) {
+queue_row :: proc(
+	item: Play_Item,
+	index: int,
+	current: bool,
+	menu: ^Context_Menu,
+	width, d: f32,
+	ui_state: ^ui.State,
+) {
 	id := current ? clay.ID("queue_current") : clay.ID("queue_item", u32(index))
+	highlighted := hover(id) || menu_targets(menu, id, item.uri)
 	if clay.UI_WithId(id)(
 	{
 		layout = {
@@ -28,7 +36,7 @@ queue_row :: proc(item: Play_Item, index: int, current: bool, width, d: f32, ui_
 			childGap = u16(8 * d),
 			childAlignment = {y = .Center},
 		},
-		backgroundColor = hover(id) ? theme.hover : current ? theme.selected : clay.Color{},
+		backgroundColor = highlighted ? theme.hover : current ? theme.selected : clay.Color{},
 		cornerRadius = clay.CornerRadiusAll(6 * d),
 	},
 	) {
@@ -121,6 +129,7 @@ queue_panel :: proc(
 				view.queue_items[view.queue_index],
 				view.queue_index,
 				true,
+				view.menu,
 				row_width,
 				d,
 				ui_state,
@@ -152,7 +161,7 @@ queue_panel :: proc(
 				height,
 			)
 			list_spacer(shown.before)
-			for index in shown.first ..< shown.last {queue_row(view.queue_items[start + index], start + index, false, row_width, d, ui_state)}
+			for index in shown.first ..< shown.last {queue_row(view.queue_items[start + index], start + index, false, view.menu, row_width, d, ui_state)}
 			list_spacer(shown.after)
 			shown.first += start
 			shown.last += start

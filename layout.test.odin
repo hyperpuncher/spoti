@@ -655,6 +655,138 @@ wheel_target_glides_to_rest :: proc(t: ^testing.T) {
 	testing.expect_value(t, errors, 0)
 }
 
+@(test)
+right_click_keeps_track_row_highlighted :: proc(t: ^testing.T) {
+	errors := 0
+	density: f32 = 1
+	memory := layout_test_init(&density, &errors, {1280, 820})
+	defer {clay.SetCurrentContext(nil); delete(memory)}
+
+	client: library.Client
+	client.detail = {
+		ready  = true,
+		source = .Album,
+		id     = "album",
+		name   = "Album",
+		label  = "Album",
+		rows   = make([dynamic]library.Track_Row, 2),
+	}
+	defer delete(client.detail.rows)
+	client.detail.rows[0] = {
+		uri  = "spotify:track:one",
+		name = "One",
+	}
+	client.detail.rows[1] = {
+		uri  = "spotify:track:two",
+		name = "Two",
+	}
+
+	textures := Textures {
+		by_key = make(map[u64]^sdl.Texture),
+	}
+	defer {delete(textures.by_key); delete(textures.requested)}
+	anims := make(map[u32]Button_Fx)
+	defer delete(anims)
+	fx := Button_Fx_Ctx {
+		anims = &anims,
+	}
+	app_state: State
+	menu: Context_Menu
+	defer free_context_menu(&menu)
+	view := View {
+		button = "pause",
+		menu   = &menu,
+	}
+
+	rect_color :: proc(
+		commands: ^clay.ClayArray(clay.RenderCommand),
+		id: clay.ElementId,
+	) -> (
+		color: clay.Color,
+		found: bool,
+	) {
+		for index in 0 ..< commands.length {
+			command := clay.RenderCommandArray_Get(commands, index)
+			if command.commandType == .Rectangle && command.id == id.id {
+				return command.renderData.rectangle.backgroundColor, true
+			}
+		}
+		return {}, false
+	}
+
+	// First layout populates row boxes; then open the floating menu over row 1.
+	clay.UpdateScrollContainers(false, {}, 0)
+	_, _ = layout(
+		view,
+		&client,
+		&app_state,
+		.Albums,
+		&textures,
+		&fx,
+		320,
+		1280,
+		820,
+		26,
+		0,
+		1,
+		nil,
+	)
+	row_box := clay.GetElementData(clay.ID("track_row", 1)).boundingBox
+	click_pt := sdl.FPoint{row_box.x + 20, row_box.y + row_box.height / 2}
+	open_track_menu(&menu, click_pt, 1, client.detail.rows[1].uri)
+
+	// Two passes: first places the floating menu, second lets it capture hover.
+	commands: clay.ClayArray(clay.RenderCommand)
+	for _ in 0 ..< 2 {
+		clay.SetPointerState({click_pt.x + 12, click_pt.y + 12}, false)
+		clay.UpdateScrollContainers(false, {}, 0)
+		commands, _ = layout(
+			view,
+			&client,
+			&app_state,
+			.Albums,
+			&textures,
+			&fx,
+			320,
+			1280,
+			820,
+			26,
+			0,
+			1,
+			nil,
+		)
+	}
+	testing.expect(t, !clay.PointerOver(clay.ID("track_row", 1)))
+	color1, found1 := rect_color(&commands, clay.ID("track_row", 1))
+	testing.expect(t, found1)
+	testing.expect_value(t, color1, theme.hover)
+	_, found0 := rect_color(&commands, clay.ID("track_row", 0))
+	testing.expect(t, !found0)
+
+	// Closing the menu clears the highlight.
+	menu.open = false
+	clay.SetPointerState({0, 0}, false)
+	clay.UpdateScrollContainers(false, {}, 0)
+	commands, _ = layout(
+		view,
+		&client,
+		&app_state,
+		.Albums,
+		&textures,
+		&fx,
+		320,
+		1280,
+		820,
+		26,
+		0,
+		1,
+		nil,
+	)
+	_, found1_after := rect_color(&commands, clay.ID("track_row", 1))
+	testing.expect(t, !found1_after)
+	testing.expect_value(t, errors, 0)
+}
+
 fx_test_layout :: proc(fx: ^Button_Fx_Ctx, d: f32) {
 	clay.SetLayoutDimensions({1280, 820})
 	clay.UpdateScrollContainers(false, {}, 0)

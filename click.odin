@@ -38,7 +38,9 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 	if right_clicked && queue_open && hit("queue_panel", mouse_right) {
 		if index := queue_item_at(play_index, visible.queue, mouse_right);
 		   index >= 0 && index < len(play_queue) {
-			open_link_menu(&menu, mouse_right, play_queue[index].uri)
+			target :=
+				index == play_index ? clay.ID("queue_current") : clay.ID("queue_item", u32(index))
+			open_link_menu(&menu, mouse_right, play_queue[index].uri, target)
 		} else {menu.open = false}
 	} else if link := artist_link_at(foot_artists, "footer_artist", 0, mouse_right);
 	   right_clicked && link != nil {

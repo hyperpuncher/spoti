@@ -668,8 +668,9 @@ track_list_row :: proc(
 	extra := album_width + date_width + count_width
 	for width in ([]f32{album_width, date_width, count_width}) {if width > 0 {extra += ROW_GAP * d}}
 	artist_box := max(0, row_text - title_box - extra)
-	hovered := hover(clay.ID("track_row", u32(index)))
-	if clay.UI_WithId(clay.ID("track_row", u32(index)))(
+	row_id := clay.ID("track_row", u32(index))
+	highlighted := hover(row_id) || menu_targets(view.menu, row_id, row.uri)
+	if clay.UI_WithId(row_id)(
 	{
 		layout = {
 			sizing = {width = clay.SizingGrow({}), height = clay.SizingFixed(ROW_HEIGHT * d)},
@@ -677,7 +678,7 @@ track_list_row :: proc(
 			childAlignment = {y = .Center},
 			childGap = u16(ROW_GAP * d),
 		},
-		backgroundColor = hovered ? theme.hover : clay.Color{},
+		backgroundColor = highlighted ? theme.hover : clay.Color{},
 		cornerRadius = clay.CornerRadiusAll(4 * d),
 	},
 	) {
@@ -692,7 +693,7 @@ track_list_row :: proc(
 			},
 		},
 		) {
-			if hovered {
+			if highlighted {
 				icon_element(textures, "play-filled", .White, 12 * d)
 			} else {
 				clay.Text(

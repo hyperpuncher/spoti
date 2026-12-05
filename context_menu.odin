@@ -31,6 +31,7 @@ Menu_Entry :: struct {
 Context_Menu :: struct {
 	open:         bool,
 	point:        sdl.FPoint,
+	target:       clay.ElementId, // highlighted element while open, or zero
 	track:        int, // detail row index, or -1 for cards
 	uri:          string, // owned clone of the target
 	entries:      [MENU_ITEMS_MAX]Menu_Entry,
@@ -108,15 +109,22 @@ menu_add_index :: proc(menu: ^Context_Menu) -> int {
 	return -1
 }
 
+menu_targets :: proc(menu: ^Context_Menu, id: clay.ElementId, uri: string = "") -> bool {
+	if menu == nil || !menu.open || menu.target.id == 0 || menu.target.id != id.id {return false}
+	return uri == "" || menu.uri == uri
+}
+
 open_context_menu :: proc(
 	menu: ^Context_Menu,
 	point: sdl.FPoint,
 	uri: string = "",
 	track: int = -1,
+	target: clay.ElementId = {},
 ) {
 	free_context_menu(menu)
 	menu.open = true
 	menu.point = point
+	menu.target = target
 	menu.track = track
 	menu.uri = strings.clone(uri)
 }
@@ -140,7 +148,7 @@ open_track_menu :: proc(
 	uri: string,
 	removable: bool = false,
 ) {
-	open_context_menu(menu, point, uri, track)
+	open_context_menu(menu, point, uri, track, clay.ID("track_row", u32(track)))
 	playlist_entry := Menu_Entry{.Add_To_Playlist, "Add to playlist"}
 	if removable {playlist_entry = {.Remove_From_Playlist, "Remove from playlist"}}
 	set_menu(
@@ -158,8 +166,13 @@ open_track_menu :: proc(
 
 // Search and queue tracks can be queued, added to a playlist, or opened
 // without a network lookup.
-open_link_menu :: proc(menu: ^Context_Menu, point: sdl.FPoint, uri: string) {
-	open_context_menu(menu, point, uri)
+open_link_menu :: proc(
+	menu: ^Context_Menu,
+	point: sdl.FPoint,
+	uri: string,
+	target: clay.ElementId = {},
+) {
+	open_context_menu(menu, point, uri, target = target)
 	if strings.has_prefix(uri, "spotify:track:") || strings.has_prefix(uri, "spotify:album:") {
 		set_menu(
 			menu,
