@@ -1229,6 +1229,16 @@ hero_max_title_size :: proc(viewport_height, d: f32) -> u16 {
 	return u16(clamp(54 + max(0, viewport_height / d - 900) * 0.08, 54, 96))
 }
 
+hero_title_style :: proc(size: u16) -> clay.TextElementConfig {
+	return {
+		fontId = HERO_TITLE_FONT,
+		fontSize = size,
+		textColor = theme.text,
+		wrapMode = .None,
+		userData = &LABEL_INK_X,
+	}
+}
+
 // Both cover and banner headers use the same font, fitting, and wrapping rules.
 hero_title :: proc(
 	state: ^ui.State,
@@ -1245,7 +1255,7 @@ hero_title :: proc(
 	   cache.title_name == name &&
 	   cache.title_width == width &&
 	   cache.title_max_size == max_size {
-		return cache.title_text, {fontId = HERO_TITLE_FONT, fontSize = cache.title_size, textColor = theme.text, wrapMode = .None}
+		return cache.title_text, hero_title_style(cache.title_size)
 	}
 	text, style := hero_title_uncached(state, name, width, max_size)
 	if cache != nil {
@@ -1287,7 +1297,7 @@ hero_title_uncached :: proc(
 		size,
 		HERO_TITLE_FONT,
 		context.temp_allocator,
-	), {fontId = HERO_TITLE_FONT, fontSize = size, textColor = theme.text, wrapMode = .None}
+	), hero_title_style(size)
 }
 
 // Shortens one line at a grapheme boundary. Returns borrowed text when it fits,

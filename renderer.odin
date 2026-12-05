@@ -148,7 +148,13 @@ clay_error :: proc "c" (data: clay.ErrorData) {
 
 // Text userData is passed through Clay's measurement and render commands.
 @(rodata)
-LABEL_INK_BOUNDS := true
+LABEL_INK_BOUNDS := ui.Text_Bounds.Ink
+@(rodata)
+LABEL_INK_X := ui.Text_Bounds.Ink_X
+
+text_bounds_mode :: proc(user_data: rawptr) -> ui.Text_Bounds {
+	return user_data != nil ? (^ui.Text_Bounds)(user_data)^ : .Logical
+}
 
 measure_text :: proc "c" (
 	text: clay.StringSlice,
@@ -159,20 +165,12 @@ measure_text :: proc "c" (
 	state := (^ui.State)(user_data)
 	value := string(text.chars[:text.length])
 	state.text_measures += 1
-	if config.userData == &LABEL_INK_BOUNDS {
-		bounds := ui.label_bounds(
-			state,
-			value,
-			f32(config.fontSize) * ui.scale(state),
-			config.fontId,
-		)
-		return {bounds.width, bounds.height}
-	}
 	width, height := ui.text_size(
 		state,
 		value,
 		f32(config.fontSize) * ui.scale(state),
 		config.fontId,
+		text_bounds_mode(config.userData),
 	)
 	return {width, height}
 }
@@ -241,7 +239,7 @@ render :: proc(
 				f32(text.fontSize) * ui.scale(state),
 				{u8(color.r), u8(color.g), u8(color.b), u8(color.a)},
 				text.fontId,
-				ink_bounds = command.userData == &LABEL_INK_BOUNDS,
+				bounds = text_bounds_mode(command.userData),
 			)
 		case .Custom:
 			if command.id == clay.ID("input_content").id {

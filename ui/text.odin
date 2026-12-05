@@ -30,6 +30,12 @@ Text_Color_Mode :: enum u8 {
 	Baked,
 }
 
+Text_Bounds :: enum u8 {
+	Logical, // full font box
+	Ink, // tight ink box on both axes
+	Ink_X, // optical left-edge alignment, keeping logical vertical line box
+}
+
 Text_Entry :: struct {
 	using key:                          Text_Key,
 	layout:                             ^native.Layout,
@@ -99,11 +105,20 @@ text_size :: proc(
 	value: string,
 	size: f32,
 	font_id: u16 = 0,
+	bounds: Text_Bounds = .Logical,
 ) -> (
 	width, height: f32,
 ) {
-	if entry := cached_text(state, value, size, font_id); entry != nil {
+	entry := cached_text(state, value, size, font_id)
+	if entry == nil {return}
+	switch bounds {
+	case .Logical:
 		return entry.metrics.width, entry.metrics.height
+	case .Ink:
+		return entry.metrics.ink.width, entry.metrics.ink.height
+	case .Ink_X:
+		ink := entry.metrics.ink.width
+		return ink > 0 ? ink : entry.metrics.width, entry.metrics.height
 	}
 	return
 }
@@ -141,7 +156,7 @@ text :: proc(
 	x, y, size: f32,
 	color: sdl.Color,
 	font_id: u16 = 0,
-	ink_bounds: bool = false,
+	bounds: Text_Bounds = .Logical,
 ) {
 	if value == "" || state.renderer == nil {return}
 	entry := cached_text(state, value, size, font_id)
@@ -181,7 +196,14 @@ text :: proc(
 		state.text_texture_bytes += entry.bytes
 	}
 	pen_x, pen_y := x, y
-	if ink_bounds {pen_x -= entry.metrics.ink.x; pen_y -= entry.metrics.ink.y}
+	switch bounds {
+	case .Logical:
+	case .Ink:
+		pen_x -= entry.metrics.ink.x
+		pen_y -= entry.metrics.ink.y
+	case .Ink_X:
+		pen_x -= entry.metrics.ink.x
+	}
 	// Premultiplied textures must modulate both RGB and alpha for opacity.
 	// Monochrome text renders once in white and tints on the GPU; color emoji
 	// keep their baked RGB so tinting never discolors them.

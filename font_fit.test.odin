@@ -22,7 +22,27 @@ text_fitting_preserves_graphemes_and_available_player_space :: proc(t: ^testing.
 		_, large := hero_title(&state, name, 900, 96)
 		text, small := hero_title(&state, name, 270, 96)
 		testing.expect(t, small.fontSize < large.fontSize && small.wrapMode == .None)
+		testing.expect_value(t, large.userData, rawptr(&LABEL_INK_X))
+		testing.expect_value(t, small.userData, rawptr(&LABEL_INK_X))
 		testing.expect_value(t, text, name)
+	}
+	// Hero titles trim horizontal sidebearing while preserving logical line height.
+	{
+		title := "noice"
+		slice := clay.StringSlice {
+			length = i32(len(title)),
+			chars  = raw_data(title),
+		}
+		logical_cfg := clay.TextElementConfig {
+			fontId   = HERO_TITLE_FONT,
+			fontSize = 80,
+		}
+		ink_x_cfg := logical_cfg
+		ink_x_cfg.userData = &LABEL_INK_X
+		logical_dim := measure_text(slice, &logical_cfg, &state)
+		ink_x_dim := measure_text(slice, &ink_x_cfg, &state)
+		testing.expect(t, ink_x_dim.width < logical_dim.width)
+		testing.expect_value(t, ink_x_dim.height, logical_dim.height)
 	}
 	for text in ([]string{"Rally House🚘💨", "千葉雄喜 チーム友達", "Квартирный Вопрос"}) {
 		for _, offset in text {
