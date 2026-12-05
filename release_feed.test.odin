@@ -326,8 +326,8 @@ release_feed_filter_keeps_hits_and_covers_aligned :: proc(t: ^testing.T) {
 		chan.destroy(cover_requests)
 	}
 	client := library.Client {
-		state          = .Ready,
-		cover_worker   = &fake_worker,
+		state = .Ready,
+		cover_workers = {0 = &fake_worker},
 		cover_requests = cover_requests,
 	}
 	client.release_feed.open = true

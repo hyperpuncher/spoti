@@ -6,9 +6,11 @@ package library
 
 import diagnostic "../../diagnostic"
 import http "../http"
+import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
+import "core:sync"
 import "core:time"
 
 API_TTL :: 5 * time.Minute
@@ -20,11 +22,29 @@ PAGE_TTL :: 6 * time.Hour
 API_STALE :: 30 * 24 * time.Hour
 COVER_TTL :: 30 * 24 * time.Hour
 
-cache_directory :: proc(prefix: string) -> (dir: string, ok: bool) {
+@(private = "file")
+cache_root_once: sync.Once
+@(private = "file")
+cache_root_dir: string
+
+@(private = "file")
+init_cache_root :: proc() {
+	context = runtime.default_context()
 	base, err := os.user_cache_dir(context.allocator)
-	if err != nil {return "", false}
+	if err != nil {return}
 	defer delete(base)
-	return fmt.aprintf("%s/spoti/%s", base, prefix), true
+	cache_root_dir = fmt.aprintf("%s/spoti", base)
+}
+
+cache_root :: proc() -> (dir: string, ok: bool) {
+	sync.once_do(&cache_root_once, init_cache_root)
+	return cache_root_dir, len(cache_root_dir) > 0
+}
+
+cache_directory :: proc(prefix: string) -> (dir: string, ok: bool) {
+	root, has_root := cache_root()
+	if !has_root {return "", false}
+	return fmt.aprintf("%s/%s", root, prefix), true
 }
 
 // Create both cache directories once at launch. Read paths must not mkdir.
@@ -38,10 +58,9 @@ cache_init :: proc() {
 }
 
 cache_path :: proc(prefix: string, address: string) -> (path: string, ok: bool) {
-	dir, has_dir := cache_directory(prefix)
-	if !has_dir {return "", false}
-	defer delete(dir)
-	return fmt.aprintf("%s/%016x", dir, url_key(address)), true
+	root, has_root := cache_root()
+	if !has_root {return "", false}
+	return fmt.aprintf("%s/%s/%016x", root, prefix, url_key(address)), true
 }
 
 cache_read :: proc(
@@ -61,10 +80,13 @@ cache_read :: proc(
 	}
 	bytes, read_error := os.read_entire_file_from_path(path, context.allocator)
 	if read_error != nil {return nil, false}
-	body = make([dynamic]u8, len(bytes), len(bytes))
-	copy(body[:], bytes)
-	delete(bytes)
-	return body, true
+	raw := runtime.Raw_Dynamic_Array {
+		data      = raw_data(bytes),
+		len       = len(bytes),
+		cap       = len(bytes),
+		allocator = context.allocator,
+	}
+	return transmute([dynamic]u8)raw, true
 }
 
 cache_write :: proc(prefix: string, address: string, body: []u8) {
@@ -72,9 +94,10 @@ cache_write :: proc(prefix: string, address: string, body: []u8) {
 	path, has_path := cache_path(prefix, address)
 	if !has_path {return}
 	defer delete(path)
-	// Write beside the target and rename into place, so a crash can never
-	// leave a half body that a later read would trust.
-	temp := fmt.aprintf("%s.tmp", path)
+	// Write beside the target with a thread-unique suffix and rename into
+	// place, so parallel cover workers never collide and a crash never leaves
+	// a half body that a later read would trust.
+	temp := fmt.aprintf("%s.%d.tmp", path, sync.current_thread_id())
 	defer delete(temp)
 	if os.write_entire_file_from_bytes(temp, body) != nil {return}
 	_ = os.rename(temp, path)

@@ -15,8 +15,8 @@ artwork_budget_preserves_player_card_and_detail_priority :: proc(t: ^testing.T) 
 	}
 	fake_worker: thread.Thread
 	client := library.Client {
-		state          = .Ready,
-		cover_worker   = &fake_worker,
+		state = .Ready,
+		cover_workers = {0 = &fake_worker},
 		cover_requests = requests,
 	}
 	client.pages[.Albums].items = make([dynamic]library.Entry)
@@ -68,8 +68,8 @@ cover_requests_follow_visible_cards_and_player :: proc(t: ^testing.T) {
 	defer chan.destroy(requests)
 	fake_worker: thread.Thread
 	client := library.Client {
-		state          = .Ready,
-		cover_worker   = &fake_worker,
+		state = .Ready,
+		cover_workers = {0 = &fake_worker},
 		cover_requests = requests,
 	}
 	client.pages[.Albums].items = make([dynamic]library.Entry, 3)

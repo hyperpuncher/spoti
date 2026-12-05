@@ -350,13 +350,14 @@ ensure_covers :: proc(
 ) {
 	budget := 4
 	ensure_cover(client, textures, player_cover, &budget)
-	if client.covers_pending < 8 {
+	COVER_PENDING_MAX :: 16
+	if client.covers_pending < COVER_PENDING_MAX {
 		for entry in page.items[visible.cards.first:visible.cards.last] {
 			ensure_cover(client, textures, entry.image, &budget)
 		}
 	}
 	if client.release_feed.open {
-		if client.covers_pending < 8 {
+		if client.covers_pending < COVER_PENDING_MAX {
 			for index in release_feed_visible_indices(client.release_feed.items[:], release_filter, visible.feed) {
 				ensure_cover(
 					client,
@@ -376,7 +377,7 @@ ensure_covers :: proc(
 		// Rows stream in behind the visible window; never slice placeholders,
 		// and stop prefetching while a backlog is still draining so fast
 		// scrolling cannot queue the whole collection as textures.
-		if client.covers_pending < 8 {
+		if client.covers_pending < COVER_PENDING_MAX {
 			track_first := min(visible.tracks.first, len(client.detail.rows))
 			track_last := min(visible.tracks.last, len(client.detail.rows))
 			for row in client.detail.rows[track_first:track_last] {
@@ -912,12 +913,12 @@ app_library :: proc(app: ^App, frame: ^Frame) {
 	for uploads > 0 {
 		cover, received := library.take_cover(&library_client)
 		if !received {break}
-		uploads -= 1
 		redraw = true
 		request := textures.requested[cover.key]
 		request.pending = false
 		textures.requested[cover.key] = request
 		if cover.image != nil {
+			uploads -= 1
 			texture := ui.create_texture(&state, cover.image)
 			if texture != nil {
 				textures.by_key[cover.key] = texture

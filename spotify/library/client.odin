@@ -101,6 +101,8 @@ Cover_Result :: struct {
 	image: artwork.Image,
 }
 
+COVER_WORKERS :: 4
+
 Client :: struct {
 	state:                 State,
 	pages:                 [Kind]Page,
@@ -121,7 +123,7 @@ Client :: struct {
 	cover_requests:        chan.Chan(Cover_Request),
 	cover_results:         chan.Chan(Cover_Result),
 	worker:                ^thread.Thread,
-	cover_worker:          ^thread.Thread,
+	cover_workers:         [COVER_WORKERS]^thread.Thread,
 	cancel:                bool,
 	remaining_initial:     int,
 	last_http_status:      int,
@@ -561,19 +563,22 @@ start :: proc(client: ^Client) -> (ok: bool) {
 	if allocation != nil {return false}
 	client.cover_requests, allocation = chan.create_buffered(
 		chan.Chan(Cover_Request),
-		16,
+		32,
 		context.allocator,
 	)
 	if allocation != nil {return false}
 	client.cover_results, allocation = chan.create_buffered(
 		chan.Chan(Cover_Result),
-		16,
+		32,
 		context.allocator,
 	)
 	if allocation != nil {return false}
 	client.worker = thread.create_and_start_with_data(client, run)
-	client.cover_worker = thread.create_and_start_with_data(client, run_covers)
-	if client.worker == nil || client.cover_worker == nil {return false}
+	if client.worker == nil {return false}
+	for &worker in client.cover_workers {
+		worker = thread.create_and_start_with_data(client, run_covers)
+		if worker == nil {return false}
+	}
 	diagnostic.write("library and cover workers started")
 	client.state = .Authorizing
 	client.remaining_initial = 3
@@ -1138,7 +1143,7 @@ clear_search :: proc(client: ^Client) {
 }
 
 request_cover :: proc(client: ^Client, url: string, key: u64) -> bool {
-	if client.cover_worker == nil || client.state != .Ready || len(url) == 0 {return false}
+	if client.cover_workers[0] == nil || client.state != .Ready || len(url) == 0 {return false}
 	request := Cover_Request {
 		url = strings.clone(url),
 		key = key,
@@ -1497,7 +1502,8 @@ stop_workers :: proc(client: ^Client) {
 	chan.close(client.results)
 	chan.close(client.cover_requests)
 	chan.close(client.cover_results)
-	for worker in ([]^thread.Thread{client.worker, client.cover_worker}) {
+	if client.worker != nil {thread.destroy(client.worker)}
+	for worker in client.cover_workers {
 		if worker == nil {continue}
 		thread.destroy(worker)
 	}
@@ -1516,7 +1522,8 @@ stop_workers :: proc(client: ^Client) {
 	client.results = {}
 	client.cover_requests = {}
 	client.cover_results = {}
-	client.worker, client.cover_worker = nil, nil
+	client.worker = nil
+	client.cover_workers = {}
 }
 
 // Retry a failed browser approval. The worker has already exited, so its
