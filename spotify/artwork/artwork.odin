@@ -2,6 +2,7 @@
 package artwork
 
 import "core:c"
+import "core:math"
 import sdl "vendor:sdl3"
 import img "vendor:sdl3/image"
 
@@ -53,27 +54,39 @@ round_corners :: proc(surface: ^sdl.Surface) {
 	if surface == nil || surface.format != .RGBA32 || !sdl.LockSurface(surface) {return}
 	defer sdl.UnlockSurface(surface)
 	width, height, pitch := int(surface.w), int(surface.h), int(surface.pitch)
+	radius := min(min(width, height) / 2, max(2, int(f32(min(width, height)) * 0.045 + 0.5)))
+	if radius <= 0 {return}
 	pixels := ([^]u8)(surface.pixels)[:pitch * height]
-	radius := max(2, int(f32(min(width, height)) * 0.045 + 0.5))
-	samples: int = 4
-	for y in 0 ..< height {
-		corner_y := y < radius || y >= height - radius
-		if !corner_y {continue}
-		for x in 0 ..< width {
-			if x >= radius && x < width - radius {continue}
-			covered := 0
-			for sy in 0 ..< samples {
-				for sx in 0 ..< samples {
-					px := f32(x) + (f32(sx) + 0.5) / f32(samples)
-					py := f32(y) + (f32(sy) + 0.5) / f32(samples)
-					cx := px < f32(radius) ? f32(radius) : f32(width - radius)
-					cy := py < f32(radius) ? f32(radius) : f32(height - radius)
-					dx, dy := px - cx, py - cy
-					if dx * dx + dy * dy <= f32(radius * radius) {covered += 1}
-				}
+	rf := f32(radius)
+	inner := (rf - 0.75) * (rf - 0.75)
+	outer := (rf + 0.75) * (rf + 0.75)
+	for y in 0 ..< radius {
+		dy := rf - (f32(y) + 0.5)
+		dy2 := dy * dy
+		row_top := y * pitch
+		row_bot := (height - 1 - y) * pitch
+		for x in 0 ..< radius {
+			dx := rf - (f32(x) + 0.5)
+			d2 := dx * dx + dy2
+			if d2 <= inner {break}
+			scale: u32
+			if d2 < outer {
+				cov := clamp(rf - math.sqrt(d2) + 0.5, 0, 1)
+				scale = u32(cov * 256 + 0.5)
 			}
-			alpha := &pixels[y * pitch + x * 4 + 3]
-			alpha^ = u8(u32(alpha^) * u32(covered) / u32(samples * samples))
+			xr := (width - 1 - x) * 4 + 3
+			xl := x * 4 + 3
+			if scale == 0 {
+				pixels[row_top + xl] = 0
+				pixels[row_top + xr] = 0
+				pixels[row_bot + xl] = 0
+				pixels[row_bot + xr] = 0
+			} else {
+				pixels[row_top + xl] = u8((u32(pixels[row_top + xl]) * scale) >> 8)
+				pixels[row_top + xr] = u8((u32(pixels[row_top + xr]) * scale) >> 8)
+				pixels[row_bot + xl] = u8((u32(pixels[row_bot + xl]) * scale) >> 8)
+				pixels[row_bot + xr] = u8((u32(pixels[row_bot + xr]) * scale) >> 8)
+			}
 		}
 	}
 }

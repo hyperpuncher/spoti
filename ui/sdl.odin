@@ -314,6 +314,8 @@ make_fade_texture :: proc(state: ^State, flip: bool, smooth: bool = false) -> ^s
 	return create_texture(state, pixels[:], FADE_TEX_W, FADE_TEX_H)
 }
 
+MASK_CACHE_MAX :: 32
+
 // Square coverage masks serve rounded boxes and inverse banner corners.
 rounded_mask :: proc(state: ^State, radius: int, inverse: bool = false) -> ^sdl.Texture {
 	key := u64(radius) << 1 | u64(inverse ? 1 : 0)
@@ -321,10 +323,6 @@ rounded_mask :: proc(state: ^State, radius: int, inverse: bool = false) -> ^sdl.
 		mask.used = true
 		return mask.texture
 	}
-	// Compute coverage at the final texture size. SDL's linear minification only
-	// interpolates nearby texels; it does not average an entire supersampled
-	// source image, which is why the previous 8x masks still looked jagged.
-	SAMPLES :: 8
 	// The nine-grid center needs a solid strip; inverse masks need only corners.
 	side := radius * 2 + (inverse ? 0 : 2)
 	pixels := make([]u8, side * side * 4)
@@ -332,22 +330,16 @@ rounded_mask :: proc(state: ^State, radius: int, inverse: bool = false) -> ^sdl.
 	half := f32(side) / 2
 	r := f32(radius)
 	for y in 0 ..< side {
+		dy := max(abs(f32(y) + 0.5 - half) - (half - r), 0)
+		dy2 := dy * dy
 		for x in 0 ..< side {
-			covered := 0
-			for sy in 0 ..< SAMPLES {
-				for sx in 0 ..< SAMPLES {
-					px := f32(x) + (f32(sx) + 0.5) / f32(SAMPLES)
-					py := f32(y) + (f32(sy) + 0.5) / f32(SAMPLES)
-					dx := max(abs(px - half) - (half - r), 0)
-					dy := max(abs(py - half) - (half - r), 0)
-					if dx * dx + dy * dy <= r * r {covered += 1}
-				}
-			}
+			dx := max(abs(f32(x) + 0.5 - half) - (half - r), 0)
+			dist := math.sqrt(dx * dx + dy2)
+			alpha := u8(clamp(r - dist + 0.5, 0, 1) * 255 + 0.5)
 			index := (y * side + x) * 4
 			pixels[index + 0] = 255
 			pixels[index + 1] = 255
 			pixels[index + 2] = 255
-			alpha := u8(covered * 255 / (SAMPLES * SAMPLES))
 			pixels[index + 3] = inverse ? 255 - alpha : alpha
 		}
 	}
@@ -403,10 +395,16 @@ fill_rounded :: proc(state: ^State, rect: sdl.FRect, radius: [4]f32, color: sdl.
 	_ = sdl.SetTextureAlphaMod(texture, 255)
 }
 
-// Call after presentation, when queued draws no longer need old masks.
+// Retain a small working set across frames so menus, toasts and banners do
+// not rebuild their masks every time they toggle; trim unused masks only past
+// the cap (for example after DPI changes).
 trim_masks :: proc(state: ^State) {
+	evict := len(state.masks) > MASK_CACHE_MAX
 	for key, &mask in state.masks {
-		if mask.used {mask.used = false; continue}
+		if mask.used || !evict {
+			mask.used = false
+			continue
+		}
 		sdl.DestroyTexture(mask.texture)
 		delete_key(&state.masks, key)
 	}
