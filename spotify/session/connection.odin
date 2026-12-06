@@ -94,7 +94,7 @@ clear_connection :: proc() {
 		thread.destroy(connection_worker)
 		connection_worker = nil
 	}
-	sync.mutex_guard(&connection_mutex)
+	sync.guard(&connection_mutex)
 	close_connection(&connection)
 }
 

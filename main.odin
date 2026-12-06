@@ -34,19 +34,19 @@ prompt_mutex: sync.Mutex
 prompt_urls: [oauth.Prompt]string
 
 prompt_arrived :: proc(kind: oauth.Prompt, url: string) {
-	sync.mutex_guard(&prompt_mutex)
+	sync.guard(&prompt_mutex)
 	delete(prompt_urls[kind])
 	prompt_urls[kind] = len(url) > 0 ? strings.clone(url) : ""
 	if WAKE_EVENT != 0 {wake_app(nil)}
 }
 
 prompt_pending :: proc(kind: oauth.Prompt) -> bool {
-	sync.mutex_guard(&prompt_mutex)
+	sync.guard(&prompt_mutex)
 	return prompt_urls[kind] != ""
 }
 
 open_prompt_url :: proc(kind: oauth.Prompt) -> bool {
-	sync.mutex_guard(&prompt_mutex)
+	sync.guard(&prompt_mutex)
 	url := prompt_urls[kind]
 	if len(url) == 0 {return false}
 	c_url := strings.clone_to_cstring(url)

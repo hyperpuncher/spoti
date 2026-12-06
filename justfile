@@ -1,3 +1,4 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
 set windows-shell := ["bash", "-euc"]
 # Git Bash must not rewrite native compiler and linker switches as file paths.
 export MSYS_NO_PATHCONV := "1"
@@ -7,10 +8,12 @@ vet_flags := "-vet -vet-cast -vet-style -vet-semicolon -vet-tabs -vet-atomic-acc
 # links SDL's dev bundles from build/deps. SPOTI_LINKER_FLAGS overrides these.
 linker_flags := env_var_or_default("SPOTI_LINKER_FLAGS", if os() == "macos" { "-L$(brew --prefix curl)/lib -L$(brew --prefix)/lib" } else if os() == "windows" { "/LIBPATH:build/deps/SDL3-3.4.20/lib/x64 /LIBPATH:build/deps/SDL3_image-3.4.10/lib/x64" } else { "" })
 curl_flags := if linker_flags == "" { "" } else { '-extra-linker-flags:"' + linker_flags + '"' }
+release_linker_flags := if os() == "linux" { if linker_flags == "" { '-extra-linker-flags:"-s"' } else { '-extra-linker-flags:"' + linker_flags + ' -s"' } } else { curl_flags }
+release_flags := "-o:speed -source-code-locations:filename" + if os() == "linux" { " -no-rpath" } else { "" }
 binary := if os() == "windows" { "build/spoti.exe" } else { "build/spoti" }
 # Dev-only affordances such as the on-screen fps counter. Release builds
 # stay clean unless SPOTI_DEBUG is set in the environment at runtime.
-debug_flags := "-define:SPOTI_DEBUG=true"
+debug_flags := "-debug -define:SPOTI_DEBUG=true"
 platform_flags := if os() == "windows" { "-linker:msvc -resource:build/app.res" } else { "" }
 project_packages := "main,ap,artwork,audio,connect,credential,diagnostic,http,library,mpris,oauth,player,session,shannon,track,ui,native_text"
 
@@ -26,7 +29,7 @@ build: _prepare
 
 # Optimized portable release build. Keep runtime safety checks enabled.
 release: _prepare
-	odin build . -out:{{binary}} -o:speed {{curl_flags}} {{platform_flags}}
+	odin build . -out:{{binary}} {{release_flags}} {{release_linker_flags}} {{platform_flags}}
 
 dev *args: _prepare
 	odin run . {{curl_flags}} {{platform_flags}} {{debug_flags}} -- {{args}}
@@ -39,7 +42,7 @@ fmt:
 	shfmt -w scripts packaging
 
 check: _prepare
-	odin check . cmd/ap_probe cmd/ap_login cmd/logout -workspace {{vet_flags}} -vet-packages={{project_packages}}
+	odin check . cmd/ap_probe cmd/ap_login cmd/logout -workspace {{vet_flags}} -vet-packages:{{project_packages}}
 
 # Packages build and run in parallel; output stays per package. Clay and
 # SDL font state are process-global, so the root and ui packages run their

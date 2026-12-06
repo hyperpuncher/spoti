@@ -60,7 +60,7 @@ resolve_mutex: sync.Mutex
 // A lookup clones the name into the caller's allocator, so the entry can
 // be used after unlocking with no aliasing hazards.
 resolve_cache_lookup :: proc(id: [16]u8) -> (entry: Resolve_Entry, ok: bool) {
-	sync.mutex_guard(&resolve_mutex)
+	sync.guard(&resolve_mutex)
 	stored, found := resolve_cache[id]
 	if !found {return}
 	entry = stored
@@ -69,7 +69,7 @@ resolve_cache_lookup :: proc(id: [16]u8) -> (entry: Resolve_Entry, ok: bool) {
 }
 
 resolve_cache_store :: proc(id: [16]u8, source: ^Source) {
-	sync.mutex_guard(&resolve_mutex)
+	sync.guard(&resolve_mutex)
 	if resolve_cache == nil {resolve_cache = make(map[[16]u8]Resolve_Entry)}
 	if old, found := resolve_cache[id]; found {delete(old.name)}
 	resolve_cache[id] = Resolve_Entry {
@@ -86,12 +86,12 @@ resolve_cache_store :: proc(id: [16]u8, source: ^Source) {
 track_unavailable :: proc(uri: string) -> bool {
 	id, valid := track.parse_id(uri)
 	if !valid {return false}
-	sync.mutex_guard(&resolve_mutex)
+	sync.guard(&resolve_mutex)
 	return resolve_cache[id].unavailable
 }
 
 mark_track_unavailable :: proc(id: [16]u8) {
-	sync.mutex_guard(&resolve_mutex)
+	sync.guard(&resolve_mutex)
 	if resolve_cache == nil {resolve_cache = make(map[[16]u8]Resolve_Entry)}
 	if old, found := &resolve_cache[id]; found {
 		crypto.zero_explicit(&old.key, size_of(old.key))
@@ -104,7 +104,7 @@ mark_track_unavailable :: proc(id: [16]u8) {
 
 // Tests only; the app keeps entries for the process lifetime.
 clear_resolve_cache :: proc() {
-	sync.mutex_guard(&resolve_mutex)
+	sync.guard(&resolve_mutex)
 	for _, entry in resolve_cache {delete(entry.name)}
 	delete(resolve_cache)
 	resolve_cache = nil

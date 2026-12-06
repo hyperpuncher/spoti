@@ -28,7 +28,7 @@ fake_get :: proc(
 	status: int,
 	ok: bool,
 ) {
-	sync.mutex_guard(&fake_cdn.mutex)
+	sync.guard(&fake_cdn.mutex)
 	append(&fake_cdn.requests, strings.clone(options.range, fake_cdn.allocator))
 	first, _, last := strings.partition(options.range, "-")
 	start, _ := strconv.parse_int(first)
@@ -116,7 +116,7 @@ wait_get :: proc(
 	status: int,
 	ok: bool,
 ) {
-	sync.mutex_guard(&wait_cdn.mutex)
+	sync.guard(&wait_cdn.mutex)
 	append(&wait_cdn.requests, strings.clone(options.range, wait_cdn.allocator))
 	first, _, last := strings.partition(options.range, "-")
 	start, _ := strconv.parse_int(first)
@@ -152,7 +152,7 @@ decoder_waits_for_a_block_in_flight :: proc(t: ^testing.T) {
 		start_fetch(&fetch, "https://cdn.test/a", id, wait_cdn.total, 0, wait_get, dir),
 	) {sync.mutex_unlock(&wait_cdn.mutex); return}
 	for {
-		sync.mutex_guard(&fetch.flight_lock)
+		sync.guard(&fetch.flight_lock)
 		if fetch.flight[1] > 0 {break}
 	}
 	stream := Seek_Stream {

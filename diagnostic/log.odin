@@ -26,7 +26,7 @@ state: struct {
 }
 
 init :: proc(enabled_verbose: bool = false) {
-	sync.mutex_guard(&state.mutex)
+	sync.guard(&state.mutex)
 	sync.atomic_store(&verbose, enabled_verbose)
 	if state.file != nil {return}
 	base, err := os.user_log_dir(context.allocator)
@@ -48,14 +48,14 @@ init :: proc(enabled_verbose: bool = false) {
 }
 
 write :: proc(message: string) {
-	sync.mutex_guard(&state.mutex)
+	sync.guard(&state.mutex)
 	if state.file == nil {return}
 	fmt.fprintf(state.file, "%v  %s\n", time.now(), message)
 	_ = os.flush(state.file)
 }
 
 cover_cache_result :: proc(hit: bool) {
-	sync.mutex_guard(&state.mutex)
+	sync.guard(&state.mutex)
 	if hit {state.cover_hits += 1} else {state.cover_misses += 1}
 	total := state.cover_hits + state.cover_misses
 	if state.file != nil && total % 16 == 0 {
@@ -71,7 +71,7 @@ cover_cache_result :: proc(hit: bool) {
 }
 
 cover_decode_result :: proc(ok: bool) {
-	sync.mutex_guard(&state.mutex)
+	sync.guard(&state.mutex)
 	if ok {state.cover_decoded += 1} else {state.cover_failed += 1}
 }
 
@@ -188,7 +188,7 @@ paging_offset :: proc(query: string, allocator := context.allocator) -> string {
 }
 
 close :: proc() {
-	sync.mutex_guard(&state.mutex)
+	sync.guard(&state.mutex)
 	if state.file == nil {return}
 	fmt.fprintf(
 		state.file,

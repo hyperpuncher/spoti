@@ -129,7 +129,9 @@ cache_prune :: proc(prefix: string, max_age: time.Duration) {
 	dir, has_dir := cache_directory(prefix)
 	if !has_dir {return}
 	defer delete(dir)
-	arena: virtual.Arena
+	arena := virtual.Arena {
+		flags = {.Single_Thread},
+	}
 	if virtual.arena_init_growing(&arena) != nil {return}
 	defer virtual.arena_destroy(&arena)
 	entries, read_error := os.read_directory_by_path(dir, -1, virtual.arena_allocator(&arena))

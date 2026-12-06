@@ -72,7 +72,7 @@ stop_fetch :: proc(fetch: ^Fetch, finish := false) {
 
 @(private = "file")
 set_flight :: proc(fetch: ^Fetch, first, last: int) {
-	sync.mutex_guard(&fetch.flight_lock)
+	sync.guard(&fetch.flight_lock)
 	fetch.flight = {first, last}
 	sync.cond_broadcast(&fetch.done)
 }
@@ -82,7 +82,7 @@ set_flight :: proc(fetch: ^Fetch, first, last: int) {
 // should look on disk again.
 fetch_wait :: proc(fetch: ^Fetch, block: int) -> bool {
 	if fetch == nil || fetch.thread == nil {return false}
-	sync.mutex_guard(&fetch.flight_lock)
+	sync.guard(&fetch.flight_lock)
 	waited := false
 	for block >= fetch.flight[0] && block < fetch.flight[1] {
 		sync.cond_wait(&fetch.done, &fetch.flight_lock)

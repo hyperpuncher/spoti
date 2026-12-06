@@ -97,13 +97,13 @@ prompt_mutex: sync.Mutex
 prompt_handler: Prompt_Handler
 
 set_prompt_handler :: proc(handler: Prompt_Handler) {
-	sync.mutex_guard(&prompt_mutex)
+	sync.guard(&prompt_mutex)
 	prompt_handler = handler
 }
 
 // Called from worker threads while a browser approval is pending.
 publish_prompt :: proc(kind: Prompt, url: string) {
-	sync.mutex_guard(&prompt_mutex)
+	sync.guard(&prompt_mutex)
 	if prompt_handler != nil {
 		prompt_handler(kind, url)
 		return

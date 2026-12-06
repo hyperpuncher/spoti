@@ -618,7 +618,7 @@ Next_Track :: struct {
 // Replace the offer with uri, or "" to end after the current track. A
 // preloaded source for the same uri is attached when it becomes available.
 offer_next_track :: proc(next: ^Next_Track, uri: string, after: int, preloaded: ^session.Source) {
-	sync.mutex_guard(&next.mutex)
+	sync.guard(&next.mutex)
 	if next.uri != uri || next.after != after {
 		delete(next.uri)
 		session.close_source(&next.preloaded)
@@ -631,7 +631,7 @@ offer_next_track :: proc(next: ^Next_Track, uri: string, after: int, preloaded: 
 }
 
 clear_next_track :: proc(next: ^Next_Track) {
-	sync.mutex_guard(&next.mutex)
+	sync.guard(&next.mutex)
 	delete(next.uri)
 	session.close_source(&next.preloaded)
 	next^ = {}
@@ -645,7 +645,7 @@ take_next_track :: proc(
 	uri: string,
 	preloaded: session.Source,
 ) {
-	sync.mutex_guard(&next.mutex)
+	sync.guard(&next.mutex)
 	if next.uri == "" || next.after != started {return}
 	uri, preloaded = next.uri, next.preloaded
 	next.uri, next.preloaded = "", {}
