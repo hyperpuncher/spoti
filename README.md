@@ -54,6 +54,17 @@ download `spoti-linux-amd64.deb` or `spoti-linux-arm64.deb` from [releases](http
 sudo apt install ./spoti-linux-amd64.deb
 ```
 
+### appimage
+
+> requires glibc 2.39+ (ubuntu / pop!_os 24.04+, debian 13+, fedora 40+, arch) and native wayland
+
+download `spoti-linux-x86_64.AppImage` or `spoti-linux-aarch64.AppImage` from [releases](https://github.com/hyperpuncher/spoti/releases/latest) and run:
+
+```sh
+chmod +x spoti-linux-x86_64.AppImage
+./spoti-linux-x86_64.AppImage
+```
+
 ### macos
 
 ```sh

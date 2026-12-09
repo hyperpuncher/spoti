@@ -5,7 +5,7 @@
 install Odin `dev-2026-12` or newer, `just`, and the platform build tools.
 Linux also needs a C compiler and `pkg-config`.
 the primary Geist fonts are included in `assets/fonts`. on Linux, install
-pango 1.56 or newer, Cairo, and the Noto script, symbol, and CJK font packages
+pango, Fontconfig, Cairo, and the Noto script, symbol, and CJK font packages
 for broad Unicode coverage (on Ubuntu: `fonts-noto-core`, `fonts-noto-cjk`,
 `fonts-noto-extra`). install the color emoji font package for inline
 emoji, such as Noto Color Emoji on Linux. see
@@ -86,9 +86,11 @@ llvm-ar rcsD vendor/clay/linux-arm64/clay.a /tmp/spoti-clay-linux-arm64.o
 
 ## CI
 
-download the `.tar.zst` or `.deb` artifact from a successful manual run.
-Linux builds also produce `.deb` packages (`amd64` and `arm64`) for Debian
-13+ and Ubuntu 26.04+. Linux and Windows archives include the binary and
+download the `.tar.zst`, `.deb`, or `.AppImage` artifact from a successful
+manual run. Linux builds produce `.deb` packages (`amd64` and `arm64`) for
+Debian 13+ and Ubuntu 26.04+, plus thin AppImages (`x86_64` and `aarch64`)
+built on Ubuntu 24.04 (glibc 2.39+) that bundle SDL3, SDL3_image, and libcurl
+(with WebSockets and private static OpenSSL) over the static FUSE3 runtime. Linux and Windows archives include the binary and
 assets. Windows also includes the SDL and WebP DLLs, with no separate font
 configuration. macOS includes an ad-hoc
 signed `spoti.app` with icons and fonts, but no library copies. the Homebrew
