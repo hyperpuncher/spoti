@@ -79,21 +79,41 @@ cover_decode_result :: proc(ok: bool) {
 // carry a sanitized endpoint shape, a status code, a byte count and a
 // duration. Privacy: no tokens, URLs, IDs, bodies, or query besides
 // numeric paging offsets.
-http :: proc(address: string, status, bytes: int, ms: f64, retry_after: int = 0) {
+http :: proc(
+	address: string,
+	status, bytes: int,
+	ms: f64,
+	retry_after: int = 0,
+	curl_error: int = 0,
+) {
 	failed := status < 200 || status >= 300
 	if !failed && !sync.atomic_load(&verbose) {return}
+	write(format_http(address, status, bytes, ms, retry_after, curl_error, context.temp_allocator))
+}
+
+@(private)
+format_http :: proc(
+	address: string,
+	status, bytes: int,
+	ms: f64,
+	retry_after: int = 0,
+	curl_error: int = 0,
+	allocator := context.allocator,
+) -> string {
 	endpoint, paging := sanitize_endpoint(address, context.temp_allocator)
 	retry := retry_after > 0 ? fmt.tprintf(" retry-after=%ds", retry_after) : ""
-	line := fmt.tprintf(
-		"http %s%s status=%d bytes=%d ms=%.0f%s",
+	curl_text := curl_error > 0 ? fmt.tprintf(" curl=%d", curl_error) : ""
+	return fmt.aprintf(
+		"http %s%s status=%d bytes=%d ms=%.0f%s%s",
 		endpoint,
 		paging,
 		status,
 		bytes,
 		ms,
 		retry,
+		curl_text,
+		allocator = allocator,
 	)
-	write(line)
 }
 
 // Formatted dev line without a scoping block per call site.

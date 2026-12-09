@@ -380,8 +380,14 @@ request :: proc(
 	if headers != nil &&
 	   curl.easy_setopt(client, .HTTPHEADER, headers) != .E_OK {return nil, 0, false}
 	started := time.now()
-	if curl.easy_perform(client) != .E_OK {
-		diagnostic.http(address, -1, 0, elapsed_ms(started))
+	if err := curl.easy_perform(client); err != .E_OK {
+		diagnostic.http(
+			address,
+			-1,
+			len(received.bytes),
+			elapsed_ms(started),
+			curl_error = int(err),
+		)
 		return nil, 0, false
 	}
 	code: c.long
