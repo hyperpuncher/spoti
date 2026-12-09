@@ -40,6 +40,17 @@ internal_playlist_window_checks_position_and_completeness :: proc(t: ^testing.T)
 	testing.expect(t, !ok, "a short window must not skip unseen items")
 	_, ok = parse_playlist_window([]u8{0x12, 0xff}, 0)
 	testing.expect(t, !ok)
+	// Empty or dynamic playlists (like Spotify AI DJ) may omit length and contents.
+	empty: [dynamic]u8
+	defer delete(empty)
+	ap.put_bytes(&empty, 16, transmute([]u8)string("spotify"))
+	window, ok = parse_playlist_window(empty[:], 0)
+	testing.expect(t, ok && window.total == 0 && window.next_offset == 0 && len(window.uris) == 0)
+	_, ok = parse_playlist_window(empty[:], 50)
+	testing.expect(t, !ok, "a later page without contents must fail")
+	ap.put_number(&empty, 2, 1)
+	_, ok = parse_playlist_window(empty[:], 0)
+	testing.expect(t, !ok, "a non-empty playlist without contents must fail")
 }
 
 @(test)

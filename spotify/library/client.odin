@@ -315,6 +315,7 @@ handle :: proc(
 				request.id,
 				reuse,
 				request.refresh,
+				cancel = &client.cancel,
 			)
 		} else {
 			result.detail, result.status, result.ok = fetch_detail(

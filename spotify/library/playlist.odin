@@ -124,6 +124,7 @@ fetch_session_playlist_detail :: proc(
 	reuse: rawptr = nil,
 	refresh: bool = false,
 	cache_only: bool = false,
+	cancel: ^bool = nil,
 ) -> (
 	result: Detail,
 	status: int,
@@ -152,6 +153,19 @@ fetch_session_playlist_detail :: proc(
 	if !valid || !owner_valid {status = PLAYLIST_INVALID_RESPONSE; return}
 	header, parsed := playlist_attributes(attributes)
 	if !parsed || header.name == "" {status = PLAYLIST_INVALID_RESPONSE; return}
+	if len(detail.rows) == 0 && header.context_url != "" {
+		if cache_only {status = 0; return}
+		lexicon_rows, lexicon_status, resolved := fetch_lexicon_rows(
+			access,
+			header.context_url,
+			allocator,
+			cancel,
+			reuse,
+		)
+		if !resolved {status = lexicon_status; return}
+		detail.rows, detail.total, detail.next_offset, detail.has_more =
+			lexicon_rows, len(lexicon_rows), len(lexicon_rows), false
+	}
 	detail.ready, detail.source = true, .Playlist
 	detail.id = strings.clone(id, allocator)
 	detail.label = strings.clone("Playlist", allocator)
@@ -219,10 +233,14 @@ write_playlist_cache :: proc(id: string, offset: int, window, metadata: []u8) {
 }
 
 parse_playlist_window :: proc(body: []u8, offset: int) -> (window: Playlist_Window, ok: bool) {
-	length, found, length_valid := ap.get_number(body, 2)
-	if !length_valid || !found || length > 1_000_000 || offset < 0 || offset > 1_000_000 {return}
+	length, _, length_valid := ap.get_number(body, 2)
+	if !length_valid || length > 1_000_000 || offset < 0 || offset > 1_000_000 {return}
 	contents, present, readable := ap.get_bytes(body, 5)
-	if !readable || !present {return}
+	if !readable {return}
+	if !present {
+		if length != 0 || offset != 0 {return}
+		return {}, true
+	}
 	position, seen, parsed := ap.get_number(contents, 1)
 	if !parsed || !seen || position != u64(offset) {return}
 	truncated, marked, decoded := ap.get_number(contents, 2)

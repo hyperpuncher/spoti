@@ -143,4 +143,28 @@ playlist_banner_is_separate_from_cover_art :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	testing.expect_value(t, ref.banner, "https://i.scdn.co/image/banner")
 	testing.expect_value(t, len(ref.images), 0)
+	clear(&field)
+	ap.put_bytes(&field, 1, transmute([]u8)string("lexicon_context_url"))
+	ap.put_bytes(
+		&field,
+		2,
+		transmute([]u8)string("hm://lexicon-session-provider/context-resolve/v2/session?x=1"),
+	)
+	ap.put_bytes(&attributes, 12, field[:])
+	ref, ok = playlist_attributes(attributes[:])
+	testing.expect(t, ok)
+	testing.expect_value(
+		t,
+		ref.context_url,
+		"hm://lexicon-session-provider/context-resolve/v2/session?x=1",
+	)
+	// Non-lexicon URLs must not overwrite a valid context URL or be accepted.
+	clear(&attributes)
+	clear(&field)
+	ap.put_bytes(&attributes, 1, transmute([]u8)string("Other"))
+	ap.put_bytes(&field, 1, transmute([]u8)string("lexicon_context_url"))
+	ap.put_bytes(&field, 2, transmute([]u8)string("hm://keymaster/token/authenticated"))
+	ap.put_bytes(&attributes, 12, field[:])
+	ref, ok = playlist_attributes(attributes[:])
+	testing.expect(t, ok && ref.context_url == "")
 }

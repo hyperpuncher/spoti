@@ -3,6 +3,7 @@
 package library
 
 import ap "../ap"
+import session "../session"
 import "core:encoding/hex"
 import "core:fmt"
 import "core:net"
@@ -149,6 +150,10 @@ playlist_attributes :: proc(body: []u8) -> (ref: Playlist_Ref, ok: bool) {
 			if string(key) == "header_image_url_desktop" &&
 			   strings.has_prefix(string(value), "https://") {
 				ref.banner = string(value)
+			} else if string(key) == "lexicon_context_url" {
+				if _, allowed := session.lexicon_endpoint(string(value)); allowed {
+					ref.context_url = string(value)
+				}
 			}
 			continue
 		}

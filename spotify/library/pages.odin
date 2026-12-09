@@ -150,6 +150,7 @@ Playlist_Ref :: struct {
 	description:   string,
 	collaborative: bool,
 	banner:        string,
+	context_url:   string,
 	items:         Count,
 }
 
