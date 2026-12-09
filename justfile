@@ -20,8 +20,10 @@ project_packages := "main,ap,artwork,audio,connect,credential,diagnostic,http,li
 default:
 	@just --list
 
+prepare_windows := if os() == "windows" { "sh scripts/prepare-windows.sh && " } else { "" }
+
 _prepare:
-	{{if os() == "windows" { "sh scripts/prepare-windows.sh && " } else { "" }}}sh scripts/build-mpris.sh && sh scripts/build-text.sh
+	{{prepare_windows}}sh scripts/build-mpris.sh && sh scripts/build-text.sh
 
 # Fast dev build with default optimization.
 build: _prepare
