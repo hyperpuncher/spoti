@@ -139,5 +139,13 @@ text_fitting_preserves_graphemes_and_available_player_space :: proc(t: ^testing.
 		testing.expect(t, app.menu.open)
 		testing.expect_value(t, app.menu.uri, link.uri)
 	}
+	testing.expect_value(t, track_num_width(99, &state, 1), f32(ROW_NUM_WIDTH))
+	for count in ([3]int{99, 1495, 10_000}) {
+		testing.expect(
+			t,
+			track_num_width(count, &state, 1) >=
+			hero_text_width(&state, fmt.tprintf("%d", count), 15, 1),
+		)
+	}
 	testing.expect_value(t, errors, 0)
 }

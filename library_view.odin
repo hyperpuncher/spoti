@@ -90,7 +90,7 @@ detail_item_count :: proc(loaded, total: int, loading: bool) -> int {
 }
 
 // Same stride as a track row: number plus a bar where the title will land.
-track_skeleton :: proc(index: int, d: f32) {
+track_skeleton :: proc(index: int, num_width, d: f32) {
 	if clay.UI()(
 	{
 		layout = {
@@ -102,16 +102,11 @@ track_skeleton :: proc(index: int, d: f32) {
 	},
 	) {
 		if clay.UI()(
-		{
-			layout = {
-				sizing = {width = clay.SizingFixed(ROW_NUM_WIDTH * d)},
-				childAlignment = {x = .Right},
-			},
-		},
+		{layout = {sizing = {width = clay.SizingFixed(num_width)}, childAlignment = {x = .Right}}},
 		) {
 			clay.Text(
 				fmt.tprintf("%d", index + 1),
-				{fontId = 1, fontSize = 15, textColor = theme.muted},
+				{fontId = 1, fontSize = 15, textColor = theme.muted, wrapMode = .None},
 			)
 		}
 		if clay.UI()(
@@ -234,15 +229,12 @@ fade_image :: proc(textures: ^Textures, key: u64, alpha, x, width, height, y: f3
 
 // Three green bars replace the track number on the current row. Heights
 // oscillate while audio plays and rest at fixed steps when paused.
-playing_bars :: proc(playing: bool, d: f32) {
+playing_bars :: proc(playing: bool, num_width, d: f32) {
 	if clay.UI()(
 	{
 		layout = {
-			sizing = {
-				width = clay.SizingFixed(ROW_NUM_WIDTH * d),
-				height = clay.SizingFixed(16 * d),
-			},
-			childAlignment = {x = .Center, y = .Bottom},
+			sizing = {width = clay.SizingFixed(num_width), height = clay.SizingFixed(16 * d)},
+			childAlignment = {x = .Right, y = .Bottom},
 			childGap = u16(3 * d),
 		},
 	},
@@ -624,6 +616,7 @@ ROW_DUR_WIDTH :: 56
 ROW_GAP :: 18
 
 Track_Row_Layout :: struct {
+	num_width:   f32,
 	row_text:    f32,
 	title_max:   f32,
 	title_box:   f32,
@@ -631,6 +624,19 @@ Track_Row_Layout :: struct {
 	date_width:  f32,
 	gap:         f32,
 	columns:     bool,
+}
+
+// Width of the right-aligned track number column in scaled pixels, sized to
+// the list's widest row index so 3+ digit numbers never overflow into Title.
+track_num_width :: proc(count: int, ui_state: ^ui.State, d: f32) -> f32 {
+	digits := 2
+	for n := count; n >= 100; n /= 10 {digits += 1}
+	min_width := f32(ROW_NUM_WIDTH + (digits - 2) * 8) * d
+	eights := "88888888"
+	return max(
+		min_width,
+		math.ceil(hero_text_width(ui_state, eights[:min(digits, len(eights))], 15, 1)),
+	)
 }
 
 // One track row: number, hover play icon, or playing bars, pre-shortened title,
@@ -694,11 +700,11 @@ track_list_row :: proc(
 	) {
 		current := view.current_uri != "" && row.uri == view.current_uri && view.button != "play"
 		if current {
-			playing_bars(view.playing, d)
+			playing_bars(view.playing, row_layout.num_width, d)
 		} else if clay.UI()(
 		{
 			layout = {
-				sizing = {width = clay.SizingFixed(ROW_NUM_WIDTH * d)},
+				sizing = {width = clay.SizingFixed(row_layout.num_width)},
 				childAlignment = {x = .Right, y = .Center},
 			},
 		},
@@ -708,7 +714,7 @@ track_list_row :: proc(
 			} else {
 				clay.Text(
 					fmt.tprintf("%d", index + 1),
-					{fontId = 1, fontSize = 15, textColor = theme.muted},
+					{fontId = 1, fontSize = 15, textColor = theme.muted, wrapMode = .None},
 				)
 			}
 		}
@@ -827,12 +833,19 @@ added_at_text :: proc(milliseconds: i64) -> string {
 
 // Track-row column budgets shared by the header, rows and skeletons.
 track_row_boxes :: proc(
-	available_width, d: f32,
+	available_width: f32,
+	row_count: int,
+	ui_state: ^ui.State,
+	d: f32,
 	playlist := false,
 ) -> (
 	row_layout: Track_Row_Layout,
 ) {
-	row_layout.row_text = max(0, available_width - (SCROLLBAR_OUTSET + 182) * d)
+	row_layout.num_width = track_num_width(row_count, ui_state, d)
+	row_layout.row_text = max(
+		0,
+		available_width - (SCROLLBAR_OUTSET + 158) * d - row_layout.num_width,
+	)
 	row_layout.columns = row_layout.row_text >= ROW_COLUMN_BREAK * d
 	row_layout.title_max = row_layout.row_text * 0.6
 	title_fraction: f32 = 0.5
@@ -843,7 +856,9 @@ track_row_boxes :: proc(
 		}
 		if row_layout.row_text >= 1000 * d {row_layout.date_width = 140 * d}
 	}
-	row_layout.title_box = max(0, available_width - (SCROLLBAR_OUTSET + 158) * d) * title_fraction
+	row_layout.title_box =
+		max(0, available_width - (SCROLLBAR_OUTSET + 134) * d - row_layout.num_width) *
+		title_fraction
 	row_layout.gap = f32(u16(2 * d))
 	return
 }
@@ -864,7 +879,7 @@ track_row_list :: proc(
 		slot, loaded, ok := library.detail_visual_slot(detail^, index)
 		if !ok {continue}
 		if !loaded {
-			track_skeleton(index, d)
+			track_skeleton(index, row_layout.num_width, d)
 			continue
 		}
 		row := &detail.rows[slot]
@@ -891,7 +906,14 @@ track_table :: proc(
 ) -> (
 	visible: Visible_Items,
 ) {
-	row_layout := track_row_boxes(available_width, d, detail.source == .Playlist)
+	visual_count := library.detail_visual_count(detail^)
+	row_layout := track_row_boxes(
+		available_width,
+		visual_count,
+		ui_state,
+		d,
+		detail.source == .Playlist,
+	)
 	if clay.UI()(
 	{
 		layout = {
@@ -915,7 +937,7 @@ track_table :: proc(
 			if clay.UI()(
 			{
 				layout = {
-					sizing = {width = clay.SizingFixed(ROW_NUM_WIDTH * d)},
+					sizing = {width = clay.SizingFixed(row_layout.num_width)},
 					childAlignment = {x = .Right},
 				},
 			},
@@ -981,7 +1003,7 @@ track_table :: proc(
 		) {
 			visible = scroll_items(
 				"detail_rows",
-				library.detail_visual_count(detail^),
+				visual_count,
 				1,
 				ROW_HEIGHT * d + row_layout.gap,
 				viewport_height,
@@ -1044,7 +1066,7 @@ artist_page :: proc(
 				if clay.UI(clay.ID("popular_title"))({}) {
 					clay.Text("Popular", {fontSize = 22, textColor = theme.text})
 				}
-				row_layout := track_row_boxes(available_width, d)
+				row_layout := track_row_boxes(available_width, len(detail.rows), ui_state, d)
 				popular_height := clay.GetElementData(clay.ID("popular_title")).boundingBox.height
 				popular_leading := leading + popular_height + row_layout.gap
 				visible.tracks = scroll_items(
