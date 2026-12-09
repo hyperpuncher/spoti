@@ -623,6 +623,16 @@ ROW_NUM_WIDTH :: 24
 ROW_DUR_WIDTH :: 56
 ROW_GAP :: 18
 
+Track_Row_Layout :: struct {
+	row_text:    f32,
+	title_max:   f32,
+	title_box:   f32,
+	album_width: f32,
+	date_width:  f32,
+	gap:         f32,
+	columns:     bool,
+}
+
 // One track row: number, hover play icon, or playing bars, pre-shortened title,
 // linked artists and duration. Shared by track tables and Popular.
 track_list_row :: proc(
@@ -632,20 +642,19 @@ track_list_row :: proc(
 	view: View,
 	textures: ^Textures,
 	ui_state: ^ui.State,
-	columns: bool,
-	row_text, title_max, column_box: f32,
+	row_layout: Track_Row_Layout,
 	d: f32,
-	playlist: bool = false,
 ) {
 	// Each line is pre-shortened to its box: clay clips pixels but
 	// never draws an ellipsis itself. With no fonts (layout tests)
 	// everything below is the identity.
-	album_width, date_width, title_fraction := f32(0), f32(0), f32(0.5)
-	if playlist {album_width, date_width, title_fraction = playlist_columns(row_text, d)}
-	title_box := column_box * title_fraction / 0.5
+	title_box := row_layout.title_box
 	badge_width := row.explicit ? (EXPLICIT_BADGE_SIZE + EXPLICIT_BADGE_GAP) * d : 0
-	if !columns {
-		title_box = min(hero_text_width(ui_state, row.name, 15, 3) + badge_width, title_max)
+	if !row_layout.columns {
+		title_box = min(
+			hero_text_width(ui_state, row.name, 15, 3) + badge_width,
+			row_layout.title_max,
+		)
 	}
 	title_text := hero_fit_text(
 		ui_state,
@@ -660,13 +669,15 @@ track_list_row :: proc(
 	// one like before. Sources that omit URIs render plain text.
 	count: string
 	count_width: f32
-	if row.play_count > 0 && row_text >= 380 * d {
+	if row.play_count > 0 && row_layout.row_text >= 380 * d {
 		count = count_text(row.play_count)
 		count_width = max(100 * d, hero_text_width(ui_state, count, 14, 1))
 	}
-	extra := album_width + date_width + count_width
-	for width in ([]f32{album_width, date_width, count_width}) {if width > 0 {extra += ROW_GAP * d}}
-	artist_box := max(0, row_text - title_box - extra)
+	extra := row_layout.album_width + row_layout.date_width + count_width
+	for width in ([3]f32{row_layout.album_width, row_layout.date_width, count_width}) {
+		if width > 0 {extra += ROW_GAP * d}
+	}
+	artist_box := max(0, row_layout.row_text - title_box - extra)
 	row_id := clay.ID("track_row", u32(index))
 	highlighted := hover(row_id) || menu_targets(view.menu, row_id, row.uri)
 	if clay.UI(row_id)(
@@ -706,7 +717,7 @@ track_list_row :: proc(
 		{
 			layout = {
 				sizing = {
-					width = columns ? clay.SizingFixed(title_box) : clay.SizingFit({max = title_max}),
+					width = row_layout.columns ? clay.SizingFixed(title_box) : clay.SizingFit({max = row_layout.title_max}),
 				},
 				childAlignment = {y = .Center},
 				childGap = u16(EXPLICIT_BADGE_GAP * d),
@@ -735,7 +746,7 @@ track_list_row :: proc(
 				artist_link_id(slot, 0),
 			)
 		}
-		for width, i in ([]f32{album_width, date_width}) {
+		for width, i in ([2]f32{row_layout.album_width, row_layout.date_width}) {
 			if width <= 0 {continue}
 			id := i == 0 ? "track_album" : "track_added"
 			if clay.UI(clay.ID(id, u32(index)))(
@@ -806,14 +817,6 @@ track_list_row :: proc(
 	}
 }
 
-// Shared by playlist headers and rows. Narrow panes hide date, then album.
-playlist_columns :: proc(row_text, d: f32) -> (album_width, date_width, title_fraction: f32) {
-	album_width = row_text >= 700 * d ? row_text * 0.26 : 0
-	date_width = row_text >= 1000 * d ? 140 * d : 0
-	title_fraction = album_width > 0 ? 0.35 : 0.5
-	return
-}
-
 added_at_text :: proc(milliseconds: i64) -> string {
 	if milliseconds <= 0 {return ""}
 	at := time.unix(milliseconds / 1000, milliseconds % 1000 * 1_000_000)
@@ -822,19 +825,26 @@ added_at_text :: proc(milliseconds: i64) -> string {
 	return fmt.tprintf("%s %d, %d", name[:3], day, year)
 }
 
-// Track-row text budgets for one container width: the flowing title cap,
-// the wide fixed column, the row gap and the wide/narrow switch.
+// Track-row column budgets shared by the header, rows and skeletons.
 track_row_boxes :: proc(
 	available_width, d: f32,
+	playlist := false,
 ) -> (
-	row_text, title_max, column_box, gap: f32,
-	columns: bool,
+	row_layout: Track_Row_Layout,
 ) {
-	row_text = max(0, available_width - (SCROLLBAR_OUTSET + 182) * d)
-	columns = row_text >= ROW_COLUMN_BREAK * d
-	title_max = row_text * 0.6
-	column_box = max(0, available_width - (SCROLLBAR_OUTSET + 158) * d) * 0.5
-	gap = f32(u16(2 * d))
+	row_layout.row_text = max(0, available_width - (SCROLLBAR_OUTSET + 182) * d)
+	row_layout.columns = row_layout.row_text >= ROW_COLUMN_BREAK * d
+	row_layout.title_max = row_layout.row_text * 0.6
+	title_fraction: f32 = 0.5
+	if playlist {
+		if row_layout.row_text >= 700 * d {
+			row_layout.album_width = row_layout.row_text * 0.26
+			title_fraction = 0.35
+		}
+		if row_layout.row_text >= 1000 * d {row_layout.date_width = 140 * d}
+	}
+	row_layout.title_box = max(0, available_width - (SCROLLBAR_OUTSET + 158) * d) * title_fraction
+	row_layout.gap = f32(u16(2 * d))
 	return
 }
 
@@ -846,11 +856,10 @@ track_row_list :: proc(
 	textures: ^Textures,
 	ui_state: ^ui.State,
 	visible: Visible_Items,
-	columns: bool,
-	row_text, title_max, column_box, gap: f32,
+	row_layout: Track_Row_Layout,
 	d: f32,
 ) {
-	list_spacer(visible.before - gap)
+	list_spacer(visible.before - row_layout.gap)
 	for index in visible.first ..< visible.last {
 		slot, loaded, ok := library.detail_visual_slot(detail^, index)
 		if !ok {continue}
@@ -866,15 +875,11 @@ track_row_list :: proc(
 			view,
 			textures,
 			ui_state,
-			columns,
-			row_text,
-			title_max,
-			column_box,
+			row_layout,
 			d,
-			playlist = detail.source == .Playlist,
 		)
 	}
-	list_spacer(visible.after - gap)
+	list_spacer(visible.after - row_layout.gap)
 }
 
 track_table :: proc(
@@ -886,10 +891,7 @@ track_table :: proc(
 ) -> (
 	visible: Visible_Items,
 ) {
-	row_text, title_max, column_box, gap, columns := track_row_boxes(available_width, d)
-	album_width, date_width, title_fraction := f32(0), f32(0), f32(0.5)
-	if detail.source ==
-	   .Playlist {album_width, date_width, title_fraction = playlist_columns(row_text, d)}
+	row_layout := track_row_boxes(available_width, d, detail.source == .Playlist)
 	if clay.UI()(
 	{
 		layout = {
@@ -920,15 +922,13 @@ track_table :: proc(
 			) {
 				clay.Text("#", {fontSize = 13, textColor = theme.muted})
 			}
-			if clay.UI()(
-			{layout = {sizing = {width = clay.SizingFixed(column_box * title_fraction / 0.5)}}},
-			) {
+			if clay.UI()({layout = {sizing = {width = clay.SizingFixed(row_layout.title_box)}}}) {
 				clay.Text("Title", {fontSize = 13, textColor = theme.muted})
 			}
 			if clay.UI()({layout = {sizing = {width = clay.SizingGrow()}}}) {
 				clay.Text("Artist", {fontSize = 13, textColor = theme.muted})
 			}
-			for width, i in ([]f32{album_width, date_width}) {
+			for width, i in ([2]f32{row_layout.album_width, row_layout.date_width}) {
 				if width <= 0 {continue}
 				id := i == 0 ? "album_header" : "added_header"
 				if clay.UI(clay.ID(id))({layout = {sizing = {width = clay.SizingFixed(width)}}}) {
@@ -938,7 +938,7 @@ track_table :: proc(
 					)
 				}
 			}
-			if detail.source == .Album && row_text >= 380 * d {
+			if detail.source == .Album && row_layout.row_text >= 380 * d {
 				if clay.UI()(
 				{
 					layout = {
@@ -983,22 +983,10 @@ track_table :: proc(
 				"detail_rows",
 				library.detail_visual_count(detail^),
 				1,
-				ROW_HEIGHT * d + gap,
+				ROW_HEIGHT * d + row_layout.gap,
 				viewport_height,
 			)
-			track_row_list(
-				detail,
-				view,
-				textures,
-				ui_state,
-				visible,
-				columns,
-				row_text,
-				title_max,
-				column_box,
-				gap,
-				d,
-			)
+			track_row_list(detail, view, textures, ui_state, visible, row_layout, d)
 			scroll_fades(
 				"detail_rows",
 				textures,
@@ -1056,38 +1044,23 @@ artist_page :: proc(
 				if clay.UI(clay.ID("popular_title"))({}) {
 					clay.Text("Popular", {fontSize = 22, textColor = theme.text})
 				}
-				row_text, title_max, column_box, track_gap, row_columns := track_row_boxes(
-					available_width,
-					d,
-				)
+				row_layout := track_row_boxes(available_width, d)
 				popular_height := clay.GetElementData(clay.ID("popular_title")).boundingBox.height
-				popular_leading := leading + popular_height + track_gap
+				popular_leading := leading + popular_height + row_layout.gap
 				visible.tracks = scroll_items(
 					"detail_rows",
 					len(detail.rows),
 					1,
-					ROW_HEIGHT * d + track_gap,
+					ROW_HEIGHT * d + row_layout.gap,
 					viewport_height,
 					popular_leading,
 				)
-				track_row_list(
-					detail,
-					view,
-					textures,
-					ui_state,
-					visible.tracks,
-					row_columns,
-					row_text,
-					title_max,
-					column_box,
-					track_gap,
-					d,
-				)
+				track_row_list(detail, view, textures, ui_state, visible.tracks, row_layout, d)
 				leading +=
 					popular_height +
-					track_gap +
+					row_layout.gap +
 					f32(len(detail.rows)) * ROW_HEIGHT * d +
-					f32(max(len(detail.rows) - 1, 0)) * track_gap +
+					f32(max(len(detail.rows) - 1, 0)) * row_layout.gap +
 					row_gap
 			}
 		}
