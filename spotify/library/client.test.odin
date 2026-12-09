@@ -335,11 +335,26 @@ transient_page_failure_keeps_the_session_usable :: proc(t: ^testing.T) {
 	testing.expect(t, !client.pending[.Albums] && !client.failed)
 	testing.expect(t, time.since(client.page_at) < 0)
 
-	// A failed first load still ends the loading state so the tab retries.
+	// A failed first load still ends the loading state and backs off retries.
 	client.remaining_initial = 1
 	apply(&client, Result{kind = .Index, list = .Playlists, status = 503})
 	testing.expect_value(t, client.remaining_initial, 0)
 	testing.expect_value(t, client.state, State.Ready)
+	testing.expect_value(t, retry_delay(&client), 2 * PAGE_RETRY_BACKOFF)
+	for _ in 0 ..< PAGE_RETRY_STEPS {_ = retry_delay(&client)}
+	testing.expect_value(
+		t,
+		retry_delay(&client),
+		PAGE_RETRY_BACKOFF * time.Duration(1 << (PAGE_RETRY_STEPS - 1)),
+	)
+	page, ok := parse_index(transmute([]u8)string(`{"items":[],"total":0,"offset":0}`), .Albums)
+	if testing.expect(t, ok) {
+		apply(
+			&client,
+			Result{kind = .Index, list = .Albums, page = page, ok = true, refresh = true},
+		)
+		testing.expect_value(t, retry_delay(&client), PAGE_RETRY_BACKOFF)
+	}
 
 	// Authorization failures still stop the session.
 	apply(&client, Result{kind = .Index, list = .Artists, status = 401})

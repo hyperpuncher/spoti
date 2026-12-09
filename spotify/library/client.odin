@@ -131,6 +131,7 @@ Client :: struct {
 	page_at:               time.Time, // earliest time the next page request may go out
 	saved_at:              time.Time, // earliest time the next membership check may go out
 	rate_limited:          u8, // consecutive 429s; drives the doubling backoff
+	page_failures:         u8, // consecutive transient page failures; drives doubling retry backoff
 	search_query:          string, // applied query; owned
 	search_serial:         u64, // latest request; stale results are dropped
 	search_loading:        bool,
@@ -618,6 +619,7 @@ PAGE_RETRY_BACKOFF :: 500 * time.Millisecond
 // so a failed check backs off instead of firing on every page open.
 SAVED_CHECK_BACKOFF :: 5 * time.Minute
 RATE_LIMIT_STEPS :: 4
+PAGE_RETRY_STEPS :: 6
 // A placeholder only appears when a fetch is actually slow: a cached page
 // lands within a frame or two and must not flash "Loading tracks...".
 DETAIL_LOADING_DELAY :: 150 * time.Millisecond
@@ -626,6 +628,11 @@ rate_limit_delay :: proc(client: ^Client, retry_after: int) -> time.Duration {
 	client.rate_limited = min(client.rate_limited + 1, RATE_LIMIT_STEPS)
 	if retry_after > 0 {return time.Duration(retry_after) * time.Second}
 	return PAGE_RATE_LIMIT_BACKOFF * time.Duration(1 << (client.rate_limited - 1))
+}
+
+retry_delay :: proc(client: ^Client) -> time.Duration {
+	client.page_failures = min(client.page_failures + 1, PAGE_RETRY_STEPS)
+	return PAGE_RETRY_BACKOFF * time.Duration(1 << (client.page_failures - 1))
 }
 
 more :: proc(client: ^Client, kind: Kind) {
@@ -1215,7 +1222,7 @@ apply :: proc(client: ^Client, result: Result) {
 					int(delay / time.Millisecond),
 				)
 			case local.status >= 500 || local.status <= 0:
-				client.page_at = time.time_add(time.now(), PAGE_RETRY_BACKOFF)
+				client.page_at = time.time_add(time.now(), retry_delay(client))
 			case:
 				// An authorization problem (401, 403) stops the session until
 				// sign-in is fixed; everything else retries after the backoff.
@@ -1231,7 +1238,7 @@ apply :: proc(client: ^Client, result: Result) {
 		}
 		i := local.list
 		client.pending[i] = false
-		client.rate_limited = 0
+		client.rate_limited, client.page_failures = 0, 0
 		if client.remaining_initial > 0 {client.remaining_initial -= 1}
 		destination := &client.pages[i]
 		message := fmt.aprintf(
@@ -1359,7 +1366,7 @@ apply :: proc(client: ^Client, result: Result) {
 					)
 				} else if local.status >= 500 ||
 				   local.status <= 0 && local.status != PLAYLIST_AUTH_REQUIRED {
-					client.page_at = time.time_add(time.now(), PAGE_RETRY_BACKOFF)
+					client.page_at = time.time_add(time.now(), retry_delay(client))
 				} else {
 					// Transient failures wait out the backoff instead of spending
 					// a retry and giving up on the rest of the page.
@@ -1377,7 +1384,7 @@ apply :: proc(client: ^Client, result: Result) {
 			}
 			if local.ok && client.detail.ready {
 				client.detail.more_failures = 0
-				client.rate_limited = 0
+				client.rate_limited, client.page_failures = 0, 0
 				allocator, arena_ok := init_arena(&client.detail.arena)
 				if !arena_ok {return}
 				if local.source == .Artist {
