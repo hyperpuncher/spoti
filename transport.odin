@@ -60,7 +60,11 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			app.resizing = false
 			app.state_dirty = true
 		} else {
-			app.sidebar_width = clamp(frame.mouse.x / frame.density, SIDEBAR_MIN, SIDEBAR_MAX)
+			app.sidebar_width = clamp(
+				frame.mouse.x / frame.density,
+				SIDEBAR_MIN,
+				sidebar_max_width(f32(app.width), frame.density),
+			)
 		}
 		frame.redraw = true
 	}

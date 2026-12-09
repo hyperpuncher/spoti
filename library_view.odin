@@ -426,6 +426,14 @@ sort_button :: proc(
 	}
 }
 
+SIDEBAR_COMPACT_MAX :: 640
+
+// Keep 2 to 4 columns up to SIDEBAR_COMPACT_MAX, then scale smoothly on wider sidebars.
+sidebar_columns :: proc(usable, d: f32) -> int {
+	if usable <= (SIDEBAR_COMPACT_MAX - 36) * d {return clamp(int(usable / (140 * d)), 2, 4)}
+	return max(4, int(usable / (160 * d)))
+}
+
 sidebar :: proc(
 	client: ^library.Client,
 	app_state: ^State,
@@ -502,7 +510,7 @@ sidebar :: proc(
 		) {
 			// Cards own their padding, so rows do not add a second outer gap.
 			usable := max(180 * d, width * d - 36 * d)
-			columns := clamp(int(usable / (140 * d)), 2, 4)
+			columns := sidebar_columns(usable, d)
 			card_width := usable / f32(columns)
 			row_height := card_row_height(card_width, card_text_height, d)
 			visible = scroll_items(

@@ -120,7 +120,7 @@ large_library_grid_layout_is_bounded :: proc(t: ^testing.T) {
 		density = d
 		clay.ResetMeasureTextCache()
 		clay.SetLayoutDimensions({1280 * d, 820 * d})
-		for width in ([]f32{SIDEBAR_MIN, SIDEBAR_MAX}) {
+		for width in ([]f32{SIDEBAR_MIN, sidebar_max_width(1280, 1)}) {
 			input_box, player_box: clay.BoundingBox
 			for source in ([]library.Source{.Album, .Playlist, .Artist}) {
 				client.detail.source = source
@@ -363,7 +363,7 @@ wide_detail_pages_keep_layout_bounded :: proc(t: ^testing.T) {
 				.Albums,
 				&textures,
 				&fx,
-				SIDEBAR_MAX,
+				sidebar_max_width(viewport.width, density),
 				viewport.width,
 				viewport.height,
 				26 * density,
@@ -385,7 +385,7 @@ wide_detail_pages_keep_layout_bounded :: proc(t: ^testing.T) {
 				.Albums,
 				&textures,
 				&fx,
-				SIDEBAR_MAX,
+				sidebar_max_width(viewport.width, density),
 				viewport.width,
 				viewport.height,
 				26 * density,
@@ -424,7 +424,7 @@ wide_detail_pages_keep_layout_bounded :: proc(t: ^testing.T) {
 		.Albums,
 		&textures,
 		&fx,
-		SIDEBAR_MAX,
+		sidebar_max_width(2500, 1),
 		2500,
 		1424,
 		26,

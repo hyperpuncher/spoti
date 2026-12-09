@@ -62,7 +62,13 @@ apply_theme :: proc(dark: bool) {
 }
 
 SIDEBAR_MIN :: 320
-SIDEBAR_MAX :: 640
+SIDEBAR_MAX :: 1280
+
+// Split sidebar caps at half the viewport (within SIDEBAR_MIN..SIDEBAR_MAX)
+// so wide monitors can drag past 4 columns while smaller windows stay readable.
+sidebar_max_width :: proc(viewport_width, d: f32) -> f32 {
+	return clamp(viewport_width / max(d, 1) * 0.5, SIDEBAR_MIN, SIDEBAR_MAX)
+}
 // The player seek bar stays a comfortable length on very wide windows.
 SEEK_MAX_WIDTH :: 620
 
