@@ -44,7 +44,7 @@ Architecture: $arch
 Maintainer: hyperpuncher <39203616+hyperpuncher@users.noreply.github.com>
 Homepage: https://github.com/hyperpuncher/spoti
 Installed-Size: $size
-Depends: libc6 (>= 2.34), libcairo2, libcurl4t64 (>= 7.86) | libcurl4 (>= 7.86), libglib2.0-0t64 | libglib2.0-0, libpango-1.0-0 (>= 1.56), libpangocairo-1.0-0 (>= 1.56), libsdl3-0, libsdl3-image0, libsecret-1-0, libsystemd0, zlib1g, hicolor-icon-theme, xdg-utils
+Depends: libc6 (>= 2.34), libcairo2, libcurl4t64 (>= 7.86) | libcurl4 (>= 7.86), libfontconfig1, libglib2.0-0t64 | libglib2.0-0, libpango-1.0-0, libpangocairo-1.0-0, libpangoft2-1.0-0, libsdl3-0, libsdl3-image0, libsecret-1-0, libsystemd0, zlib1g, hicolor-icon-theme, xdg-utils
 Recommends: fonts-noto-core, fonts-noto-cjk, fonts-noto-color-emoji
 Description: lightweight native Spotify client
  Native desktop client for Spotify built with Odin, SDL3, and Clay.

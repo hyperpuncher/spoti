@@ -1,6 +1,9 @@
 #include "text.h"
+#include <fontconfig/fontconfig.h>
 #include <pango/pangocairo.h>
+#include <pango/pangofc-fontmap.h>
 #include <string.h>
+#include <unistd.h>
 
 #define ST_FONT_CACHE_MAX 16
 
@@ -69,15 +72,19 @@ static int st_ellipsis_pango(St_Engine *engine, float size, int weight) {
 }
 
 St_Engine *st_open(const char *path) {
+	if (!path || access(path, R_OK) != 0) return NULL;
 	St_Engine *engine = calloc(1, sizeof(*engine));
 	if (!engine) return NULL;
 	engine->map = pango_cairo_font_map_new();
-	GError *error = NULL;
-	if (!pango_font_map_add_font_file(engine->map, path, &error)) {
-		g_clear_error(&error);
+	// Fontconfig keeps bundled font loading compatible with Pango < 1.56 (e.g. Ubuntu 24.04).
+	FcConfig *config = FcInitLoadConfigAndFonts();
+	if (!config || !FcConfigAppFontAddFile(config, (const FcChar8 *)path)) {
+		if (config) FcConfigDestroy(config);
 		st_close(engine);
 		return NULL;
 	}
+	pango_fc_font_map_set_config(PANGO_FC_FONT_MAP(engine->map), config);
+	FcConfigDestroy(config);
 	engine->context = pango_font_map_create_context(engine->map);
 	// Transparent label textures need grayscale coverage, not LCD subpixels.
 	cairo_font_options_t *options = cairo_font_options_create();

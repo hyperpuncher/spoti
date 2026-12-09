@@ -5,8 +5,8 @@ flags=
 archive=build/native_text.a
 case "$(uname -s)" in
 Linux)
-	pkg-config --print-errors --atleast-version=1.56 pango
-	flags=$(pkg-config --cflags pangocairo)
+	pkg-config --print-errors --exists pangocairo pangoft2 fontconfig
+	flags=$(pkg-config --cflags pangocairo pangoft2 fontconfig)
 	source=ui/native_text/text_linux.c
 	;;
 Darwin) source=ui/native_text/text_darwin.c ;;

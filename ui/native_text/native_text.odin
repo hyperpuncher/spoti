@@ -23,7 +23,7 @@ when ODIN_OS == .Windows {
 } else when ODIN_OS == .Darwin {
 	foreign import text_library {"../../build/native_text.a", "system:CoreText.framework", "system:CoreGraphics.framework", "system:CoreFoundation.framework"}
 } else when ODIN_OS == .Linux {
-	foreign import text_library {"../../build/native_text.a", "system:pangocairo-1.0", "system:pango-1.0", "system:cairo", "system:gobject-2.0", "system:glib-2.0", "system:m"}
+	foreign import text_library {"../../build/native_text.a", "system:pangocairo-1.0", "system:pangoft2-1.0", "system:pango-1.0", "system:fontconfig", "system:cairo", "system:gobject-2.0", "system:glib-2.0", "system:m"}
 }
 
 @(default_calling_convention = "c", link_prefix = "st_")
