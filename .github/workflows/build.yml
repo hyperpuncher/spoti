@@ -86,6 +86,91 @@ jobs:
           archive: false
           if-no-files-found: error
 
+  appimage:
+    name: appimage (${{ matrix.arch }})
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: cache bundled AppImage dependencies
+        id: deps-cache
+        uses: actions/cache@v6
+        with:
+          path: build/appimage-deps
+          key: appimage-deps-${{ matrix.arch }}-${{ hashFiles('scripts/prepare-appimage-deps.sh') }}
+      - name: install system packages
+        timeout-minutes: 10
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+          pkgs=(clang just pkg-config squashfs-tools desktop-file-utils libpango1.0-dev libcairo2-dev libsecret-1-dev libsystemd-dev fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji)
+          if [ "${{ steps.deps-cache.outputs.cache-hit }}" != "true" ]; then
+            pkgs+=(cmake ninja-build make perl libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev libegl-dev libgles2-mesa-dev libgl-dev libdrm-dev libgbm-dev libpipewire-0.3-dev libpulse-dev libasound2-dev libdbus-1-dev libudev-dev zlib1g-dev)
+          fi
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends "${pkgs[@]}"
+      - name: prepare bundled AppImage dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        run: sh scripts/prepare-appimage-deps.sh build/appimage-deps
+      - name: setup Odin
+        timeout-minutes: 10
+        uses: laytan/setup-odin@v2
+        with:
+          token: ${{ github.token }}
+          release: ${{ env.ODIN_RELEASE }}
+      - name: build vendor stb
+        run: '"$(odin root)/vendor/stb/src/build_stb.sh"'
+      - name: test native text, HTTP, and image codecs
+        env:
+          SPOTI_LINKER_FLAGS: -L${{ github.workspace }}/build/appimage-deps/lib -Wl,-rpath,${{ github.workspace }}/build/appimage-deps/lib
+        run: |
+          just _prepare
+          odin test ui -define:ODIN_TEST_THREADS=1 -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
+          odin test spotify/http -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
+          odin test spotify/artwork -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
+          odin test . -define:ODIN_TEST_NAMES=main.svg_icons_decode_to_white_tint_masks -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
+      - name: build
+        env:
+          SPOTI_LINKER_FLAGS: -L${{ github.workspace }}/build/appimage-deps/lib -Wl,--enable-new-dtags,-rpath,\$ORIGIN/../lib
+        run: just release
+      - name: package AppImage
+        run: |
+          appimage="build/spoti-linux-${{ matrix.arch }}-${GITHUB_SHA:0:12}.AppImage"
+          sh packaging/linux/appimage.sh "$appimage" build/appimage-deps
+          ls -lh "$appimage"
+          smoke=$(mktemp -d)
+          trap 'rm -rf "$smoke"' EXIT
+          (cd "$smoke" && "$GITHUB_WORKSPACE/$appimage" --appimage-extract >/dev/null)
+          desktop-file-validate "$smoke/squashfs-root/app.spoti.desktop"
+          ldd_out=$(ldd "$smoke/squashfs-root/usr/bin/spoti")
+          printf '%s\n' "$ldd_out"
+          if grep -q "not found" <<<"$ldd_out"; then
+            exit 1
+          fi
+          for lib in libSDL3.so.0 libSDL3_image.so.0 libcurl.so.4; do
+            grep -Fq "$smoke/squashfs-root/usr/lib/$lib" <<<"$ldd_out"
+          done
+          max_glibc=$(readelf -V "$smoke/squashfs-root/usr/bin/spoti" "$smoke/squashfs-root/usr/lib/"*.so* | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n1)
+          echo "max glibc symbol: $max_glibc"
+          test -n "$max_glibc"
+          lowest=$(printf '%s\nGLIBC_2.39\n' "$max_glibc" | sort -V | tail -n1)
+          test "$lowest" = "GLIBC_2.39"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: build/spoti-linux-${{ matrix.arch }}-*.AppImage
+          archive: false
+          if-no-files-found: error
+
   macos:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-26

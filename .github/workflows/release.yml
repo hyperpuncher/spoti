@@ -42,9 +42,12 @@ jobs:
                   for arch in amd64 arm64; do
                     mv build/release/spoti-linux-$arch-*.deb build/release/spoti-linux-$arch.deb
                   done
+                  for arch in x86_64 aarch64; do
+                    mv build/release/spoti-linux-$arch-*.AppImage build/release/spoti-linux-$arch.AppImage
+                  done
             - uses: hyperpuncher/release-notes@v1
               id: notes
-            - run: gh release create "$GITHUB_REF_NAME" build/release/spoti-*.tar.zst build/release/spoti-*.deb --verify-tag --title "$GITHUB_REF_NAME" --notes-file "${{ steps.notes.outputs.path }}"
+            - run: gh release create "$GITHUB_REF_NAME" build/release/spoti-*.tar.zst build/release/spoti-*.deb build/release/spoti-*.AppImage --verify-tag --title "$GITHUB_REF_NAME" --notes-file "${{ steps.notes.outputs.path }}"
 
     aur:
         needs: release
