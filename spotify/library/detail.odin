@@ -385,7 +385,7 @@ fetch_header :: proc(
 	bytes, status, fetched = api_get(
 		access,
 		address,
-		256 * 1024,
+		1024 * 1024,
 		reuse,
 		ttl = PAGE_TTL,
 		cache_only = cache_only,

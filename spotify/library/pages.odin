@@ -387,10 +387,11 @@ fetch_index :: proc(
 	defer delete(address)
 	bytes: [dynamic]u8
 	fetched: bool
+	// /v1/me/albums embeds up to 50 tracks per album plus available_markets.
 	bytes, status, fetched = api_get(
 		access,
 		address,
-		512 * 1024,
+		8 * 1024 * 1024,
 		reuse,
 		retry_after,
 		PAGE_TTL,
