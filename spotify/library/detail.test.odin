@@ -1,6 +1,7 @@
 package library
 
 import "core:mem/virtual"
+import "core:slice"
 import "core:testing"
 
 @(test)
@@ -51,4 +52,44 @@ unplayable_rows_are_hidden_without_changing_server_pagination :: proc(t: ^testin
 	testing.expect_value(t, total, 4)
 	testing.expect_value(t, next, 54)
 	testing.expect(t, more)
+}
+
+@(test)
+sparse_detail_pages_skip_unavailable_holes_and_finish_when_complete :: proc(t: ^testing.T) {
+	detail: Detail
+	allocator, ok := init_arena(&detail.arena)
+	if !testing.expect(t, ok) {return}
+	defer free_detail(&detail)
+	// Page 0 has 46 playable rows out of 50 (4 removed/unavailable).
+	page0: [46]Track_Row
+	slice.fill(page0[:], Track_Row{uri = "spotify:track:p0", name = "P0"})
+	merge_detail_page(&detail, 0, page0[:], 160, true, allocator)
+	testing.expect(t, detail.has_more)
+	// Visual count drops those 4 unavailable rows immediately: 46 + 50 + 50 + 10 = 156.
+	testing.expect_value(t, detail_visual_count(detail), 156)
+	offset, missing := detail_missing_visual_offset(detail, 148, 156)
+	testing.expect(t, missing && offset == 150)
+
+	// Jump directly to page 3 (8 playable rows out of 10).
+	tail: [8]Track_Row
+	slice.fill(tail[:], Track_Row{uri = "spotify:track:tail", name = "Tail"})
+	merge_detail_page(&detail, 150, tail[:], 160, false, allocator)
+	testing.expect_value(t, detail_visual_count(detail), 154)
+	// Visual index 146 maps straight to storage slot 150 with zero blank gap.
+	slot, loaded, found := detail_visual_slot(detail, 146)
+	testing.expect(t, found && loaded && slot == 150)
+	slot, loaded, found = detail_visual_slot(detail, 46)
+	testing.expect(t, found && !loaded && slot == 50)
+	_, tail_missing := detail_missing_visual_offset(detail, 146, 154)
+	testing.expect(t, !tail_missing)
+
+	// Filling the middle pages marks the collection complete.
+	mid := [1]Track_Row{{uri = "spotify:track:mid", name = "Mid"}}
+	merge_detail_page(&detail, 50, mid[:], 160, true, allocator)
+	merge_detail_page(&detail, 100, mid[:], 160, true, allocator)
+	testing.expect(t, !detail.has_more)
+	// 46 + 1 + 1 + 8 = 56 playable tracks, tightly packed.
+	testing.expect_value(t, detail_visual_count(detail), 56)
+	slot, loaded, found = detail_visual_slot(detail, 48)
+	testing.expect(t, found && loaded && slot == 150)
 }

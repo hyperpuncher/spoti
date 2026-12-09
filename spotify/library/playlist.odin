@@ -25,6 +25,12 @@ Playlist_Window :: struct {
 	next_offset: int,
 }
 
+playlist_revision :: proc(body: []u8) -> string {
+	rev, found, valid := ap.get_bytes(body, 1)
+	if !valid || !found || len(rev) == 0 || len(rev) > 64 {return ""}
+	return string(rev)
+}
+
 fetch_playlist_rows :: proc(
 	access, id: string,
 	offset: int,
@@ -32,6 +38,7 @@ fetch_playlist_rows :: proc(
 	reuse: rawptr = nil,
 	refresh: bool = false,
 	cache_only: bool = false,
+	expected_revision: string = "",
 ) -> (
 	rows: [dynamic]Track_Row,
 	total, next_offset: int,
@@ -49,12 +56,20 @@ fetch_playlist_rows :: proc(
 			offset,
 			allocator,
 			cache_only ? API_STALE : PAGE_TTL,
+			expected_revision,
 		); cached {
 			return cached_rows, cached_total, cached_next, cached_more, 200, true
 		}
 	}
 	if cache_only {return}
-	body, code, fetched := fetch_playlist_body(access, id, offset, reuse, refresh)
+	// A revision miss means the playlist changed, so bypass the raw URL TTL cache.
+	body, code, fetched := fetch_playlist_body(
+		access,
+		id,
+		offset,
+		reuse,
+		refresh || expected_revision != "",
+	)
 	defer delete(body)
 	if !fetched || code != 200 {
 		if cached_rows, cached_total, cached_next, cached_more, cached := read_playlist_cache(
@@ -67,6 +82,22 @@ fetch_playlist_rows :: proc(
 			return cached_rows, cached_total, cached_next, cached_more, 200, true
 		}
 		return nil, 0, 0, false, code, false
+	}
+	// If the refreshed window matches our cached revision, reuse its track metadata
+	// instead of repeating the extended-metadata POST.
+	if rev := playlist_revision(body[:]); rev != "" {
+		if cached_rows, cached_total, cached_next, cached_more, cached := read_playlist_cache(
+			id,
+			offset,
+			allocator,
+			API_STALE,
+			rev,
+		); cached {
+			window_key := playlist_cache_key("ap-playlist-window", id, offset)
+			defer delete(window_key)
+			cache_write("api", window_key, body[:])
+			return cached_rows, cached_total, cached_next, cached_more, 200, true
+		}
 	}
 	window, valid := parse_playlist_window(body[:], offset)
 	if !valid {return nil, 0, 0, false, PLAYLIST_INVALID_RESPONSE, false}
@@ -176,6 +207,9 @@ fetch_session_playlist_detail :: proc(
 	detail.image = strings.clone(cover_url(header.images, .Largest), allocator)
 	detail.image_small = strings.clone(cover_url(header.images, .Smallest), allocator)
 	detail.banner = strings.clone(header.banner, allocator)
+	detail.revision = strings.clone(playlist_revision(body[:]), allocator)
+	detail_set_page_loaded(&detail, 0, len(detail.rows), detail.total, allocator)
+	detail.rows_version = 1
 	return detail, 200, true
 }
 
@@ -188,6 +222,7 @@ read_playlist_cache :: proc(
 	offset: int,
 	allocator: runtime.Allocator,
 	ttl: time.Duration,
+	expected_revision: string = "",
 ) -> (
 	rows: [dynamic]Track_Row,
 	total, next_offset: int,
@@ -196,9 +231,11 @@ read_playlist_cache :: proc(
 ) {
 	window_key := playlist_cache_key("ap-playlist-window", id, offset)
 	defer delete(window_key)
-	window_body, window_hit := cache_read("api", window_key, ttl)
+	read_ttl := expected_revision != "" ? API_STALE : ttl
+	window_body, window_hit := cache_read("api", window_key, read_ttl)
 	if !window_hit {return}
 	defer delete(window_body)
+	if expected_revision != "" && playlist_revision(window_body[:]) != expected_revision {return}
 	window, valid := parse_playlist_window(window_body[:], offset)
 	if !valid {return {}, 0, 0, false, false}
 	playable := false
@@ -210,7 +247,7 @@ read_playlist_cache :: proc(
 	}
 	meta_key := playlist_cache_key("ap-playlist-meta", id, offset)
 	defer delete(meta_key)
-	meta_body, meta_hit := cache_read("api", meta_key, ttl)
+	meta_body, meta_hit := cache_read("api", meta_key, read_ttl)
 	if !meta_hit {return}
 	defer delete(meta_body)
 	parsed, parsed_ok := parse_playlist_metadata(

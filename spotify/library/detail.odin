@@ -9,6 +9,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:net"
+import "core:slice"
 import "core:strings"
 import "core:time"
 
@@ -86,7 +87,10 @@ Detail :: struct {
 	total:             int,
 	owner_id:          string, // playlist only; who can change the items
 	collaborative:     bool, // playlist only; collaborators can change the items
-	rows:              [dynamic]Track_Row,
+	revision:          string, // playlist4 revision bytes (arena-owned) for exact cache reuse
+	rows:              [dynamic]Track_Row, // sparse-indexed by slot; uri == "" means unloaded
+	pages:             [dynamic]Detail_Page, // per-page loaded state and playable count
+	rows_version:      u64, // bumped on page merges so an active queue syncs new rows
 	albums:            Release_Group,
 	singles:           Release_Group,
 	next_offset:       int,
@@ -117,9 +121,157 @@ album_group_param :: proc(group: Album_Group) -> string {
 	return group == .Single ? "single" : "album"
 }
 
+DETAIL_PAGE_SIZE :: PLAYLIST_PAGE_SIZE
+
+Detail_Page :: struct {
+	loaded: bool,
+	count:  int, // playable rows in this page once loaded (0..DETAIL_PAGE_SIZE)
+}
+
 free_detail :: proc(detail: ^Detail) {
 	destroy_arena(&detail.arena)
 	detail^ = {}
+}
+
+row_loaded :: proc(row: Track_Row) -> bool {
+	return row.uri != "" || row.name != ""
+}
+
+@(private)
+detail_page_rows :: proc(detail: Detail, p: int) -> int {
+	page := detail.pages[p]
+	if page.loaded {return page.count}
+	return clamp(detail.total - p * DETAIL_PAGE_SIZE, 0, DETAIL_PAGE_SIZE)
+}
+
+detail_set_page_loaded :: proc(
+	detail: ^Detail,
+	offset, count, total: int,
+	allocator: runtime.Allocator,
+) {
+	if offset < 0 {return}
+	page := offset / DETAIL_PAGE_SIZE
+	total_pages := max(page + 1, (max(total, 0) + DETAIL_PAGE_SIZE - 1) / DETAIL_PAGE_SIZE)
+	if detail.pages.allocator.procedure == nil {detail.pages.allocator = allocator}
+	if total_pages > len(detail.pages) {resize(&detail.pages, total_pages)}
+	detail.pages[page] = {
+		loaded = true,
+		count  = clamp(count, 0, DETAIL_PAGE_SIZE),
+	}
+}
+
+// Total visible track rows: loaded pages contribute only their playable count
+// so unavailable/removed tracks never leave blank gaps.
+detail_visual_count :: proc(detail: Detail) -> int {
+	if len(detail.pages) == 0 {
+		if !detail.has_more || detail.total <= len(detail.rows) {return len(detail.rows)}
+		return detail.total
+	}
+	total := 0
+	for p in 0 ..< len(detail.pages) {total += detail_page_rows(detail, p)}
+	return total
+}
+
+// Map a visual row index (gap-free) to its storage slot in detail.rows.
+// loaded is true only when the mapped slot holds a populated row.
+detail_visual_slot :: proc(detail: Detail, visual: int) -> (slot: int, loaded: bool, ok: bool) {
+	if visual < 0 {return}
+	if len(detail.pages) == 0 {
+		if visual < len(detail.rows) {return visual, true, true}
+		if detail.has_more && visual < detail.total {return visual, false, true}
+		return
+	}
+	seen := 0
+	for page, p in detail.pages {
+		count := detail_page_rows(detail, p)
+		if visual < seen + count {
+			s := p * DETAIL_PAGE_SIZE + (visual - seen)
+			ready := page.loaded && s < len(detail.rows) && row_loaded(detail.rows[s])
+			return s, ready, true
+		}
+		seen += count
+	}
+	return
+}
+
+// First unloaded page offset covering visual range [first, last).
+detail_missing_visual_offset :: proc(
+	detail: Detail,
+	first, last: int,
+) -> (
+	offset: int,
+	found: bool,
+) {
+	if last <= first {return}
+	lo := max(0, first)
+	if len(detail.pages) == 0 {
+		if detail.has_more && last > len(detail.rows) {return detail.next_offset, true}
+		return
+	}
+	seen := 0
+	for page, p in detail.pages {
+		count := detail_page_rows(detail, p)
+		if seen >= last {break}
+		if !page.loaded && seen + count > lo {return p * DETAIL_PAGE_SIZE, true}
+		seen += count
+	}
+	return
+}
+
+// First unloaded page offset covering storage slot range [first, last).
+detail_missing_slot_offset :: proc(
+	detail: Detail,
+	first, last: int,
+) -> (
+	offset: int,
+	found: bool,
+) {
+	if detail.total <= 0 || last <= first {return}
+	lo := max(0, first)
+	hi := min(last, detail.total)
+	if hi <= lo {return}
+	for page := lo / DETAIL_PAGE_SIZE; page * DETAIL_PAGE_SIZE < hi; page += 1 {
+		if len(detail.pages) == 0 {
+			if page * DETAIL_PAGE_SIZE >= len(detail.rows) {return page * DETAIL_PAGE_SIZE, true}
+			continue
+		}
+		if page < len(detail.pages) && !detail.pages[page].loaded {
+			return page * DETAIL_PAGE_SIZE, true
+		}
+	}
+	return
+}
+
+merge_detail_page :: proc(
+	detail: ^Detail,
+	offset: int,
+	rows: []Track_Row,
+	total: int,
+	has_more: bool,
+	allocator: runtime.Allocator,
+) {
+	if detail.rows.allocator.procedure == nil {detail.rows.allocator = allocator}
+	if total > 0 {detail.total = total}
+	end := offset + len(rows)
+	if end > len(detail.rows) {resize(&detail.rows, end)}
+	for row, index in rows {detail.rows[offset + index] = clone_row(row, allocator)}
+	page_end := min(offset + DETAIL_PAGE_SIZE, len(detail.rows))
+	if end < page_end {slice.zero(detail.rows[end:page_end])}
+	detail_set_page_loaded(detail, offset, len(rows), detail.total, allocator)
+	page_index := offset / DETAIL_PAGE_SIZE
+	if !has_more && page_index + 1 < len(detail.pages) {
+		resize(&detail.pages, page_index + 1)
+	}
+	detail.has_more = false
+	detail.next_offset = detail.total
+	for p_info, p in detail.pages {
+		if !p_info.loaded {
+			detail.next_offset = p * DETAIL_PAGE_SIZE
+			detail.has_more = true
+			break
+		}
+	}
+	detail.rows_version += 1
 }
 
 move_detail :: proc(destination, source: ^Detail) {
@@ -359,6 +511,8 @@ fetch_detail :: proc(
 	detail.rows = rows
 	detail.next_offset = next_offset
 	detail.has_more = has_more
+	detail_set_page_loaded(&detail, 0, len(detail.rows), detail.total, allocator)
+	detail.rows_version = 1
 	if source == .Liked && len(detail.rows) > 0 {
 		detail.image = strings.clone(detail.rows[0].image, allocator)
 		detail.image_small = strings.clone(detail.rows[0].image_small, allocator)

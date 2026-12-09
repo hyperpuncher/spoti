@@ -60,6 +60,7 @@ Request :: struct {
 	liked:         bool, // Like; the membership to set
 	saved:         bool, // Detail; the preview already knows the membership
 	refresh:       bool, // Index; a revalidation that replaces the page
+	revision:      string, // More; playlist4 revision for exact cache reuse, worker frees
 	playlist_id:   string, // Add/Remove_From_Playlist; worker frees
 	playlist_name: string, // Add/Remove_From_Playlist; worker frees, echoed for the toast
 	item_uri:      string, // track or album to add; track to remove; worker frees
@@ -196,6 +197,7 @@ free_request :: proc(request: Request) {
 	delete(request.item_uri)
 	delete(request.device_id)
 	delete(request.command_state)
+	delete(request.revision)
 }
 
 // Consumes an owned request, freeing it if the worker cannot accept it.
@@ -423,6 +425,7 @@ handle :: proc(
 					allocator,
 					reuse,
 					request.refresh,
+					expected_revision = request.revision,
 				)
 		} else {
 			result.rows, result.total, result.next_offset, result.has_more, result.status, result.ok =
@@ -760,13 +763,44 @@ remove_detail_row :: proc(client: ^Client, uri: string) -> bool {
 	if !client.detail.ready || len(uri) == 0 {return false}
 	for row, index in client.detail.rows {
 		if row.uri != uri {continue}
-		copy(client.detail.rows[index:], client.detail.rows[index + 1:])
-		pop(&client.detail.rows)
+		if len(client.detail.pages) > 0 {
+			remove_page_slot(&client.detail, index)
+		} else {
+			ordered_remove(&client.detail.rows, index)
+			if client.detail.next_offset > 0 {client.detail.next_offset -= 1}
+		}
 		if client.detail.total > 0 {client.detail.total -= 1}
-		if client.detail.next_offset > 0 {client.detail.next_offset -= 1}
+		client.detail.revision = ""
 		return true
 	}
 	return false
+}
+
+@(private)
+remove_page_slot :: proc(detail: ^Detail, index: int) {
+	page := index / DETAIL_PAGE_SIZE
+	if page >= len(detail.pages) || !detail.pages[page].loaded {return}
+	base := page * DETAIL_PAGE_SIZE
+	end := min(base + detail.pages[page].count, len(detail.rows))
+	if index < base || index >= end {return}
+	copy(detail.rows[index:end - 1], detail.rows[index + 1:end])
+	detail.rows[end - 1] = {}
+	detail.pages[page].count -= 1
+}
+
+@(private)
+invalidate_detail_page_cache :: proc(source: Source, id: string, offset: int) {
+	if address, ok := track_page_address(source, id, offset); ok {
+		cache_remove("api", address)
+		delete(address)
+	}
+	if source == .Playlist {
+		for prefix in ([]string{"ap-playlist-window", "ap-playlist-meta"}) {
+			key := playlist_cache_key(prefix, id, offset)
+			cache_remove("api", key)
+			delete(key)
+		}
+	}
 }
 
 // Unavailability is not a server-side playlist removal: retain raw offsets.
@@ -774,25 +808,34 @@ remove_detail_row :: proc(client: ^Client, uri: string) -> bool {
 // unrelated collections, so these pages are fetched again on reopen.
 discard_unavailable_track :: proc(client: ^Client, uri: string) {
 	for detail in ([]^Detail{&client.detail, &client.prev_detail}) {
-		kept, removed := 0, false
-		for row in detail.rows {
-			if row.uri == uri {removed = true; continue}
-			detail.rows[kept] = row
-			kept += 1
-		}
-		if !removed {continue}
-		resize(&detail.rows, kept)
-		for offset := 0; offset < detail.next_offset; offset += PLAYLIST_PAGE_SIZE {
-			if address, ok := track_page_address(detail.source, detail.id, offset); ok {
-				cache_remove("api", address)
-				delete(address)
+		removed := false
+		if len(detail.pages) > 0 {
+			for index := len(detail.rows) - 1; index >= 0; index -= 1 {
+				if detail.rows[index].uri != uri {continue}
+				remove_page_slot(detail, index)
+				removed = true
 			}
-			if detail.source == .Playlist {
-				for prefix in ([]string{"ap-playlist-window", "ap-playlist-meta"}) {
-					key := playlist_cache_key(prefix, detail.id, offset)
-					cache_remove("api", key)
-					delete(key)
+			if !removed {continue}
+			for page_info, page in detail.pages {
+				if page_info.loaded {
+					invalidate_detail_page_cache(
+						detail.source,
+						detail.id,
+						page * PLAYLIST_PAGE_SIZE,
+					)
 				}
+			}
+		} else {
+			kept := 0
+			for row in detail.rows {
+				if row.uri == uri {removed = true; continue}
+				detail.rows[kept] = row
+				kept += 1
+			}
+			if !removed {continue}
+			resize(&detail.rows, kept)
+			for offset := 0; offset < detail.next_offset; offset += PLAYLIST_PAGE_SIZE {
+				invalidate_detail_page_cache(detail.source, detail.id, offset)
 			}
 		}
 	}
@@ -1093,7 +1136,7 @@ detail_page_fresh :: proc(
 	return false
 }
 
-more_rows :: proc(client: ^Client, group: Album_Group = .Album) -> bool {
+more_rows :: proc(client: ^Client, group: Album_Group = .Album, target_offset: int = -1) -> bool {
 	if client.detail_loading || !client.detail.has_more {return false}
 	if len(client.detail.id) == 0 {return false}
 	// Page the requested artist section, not hidden albums before singles.
@@ -1103,21 +1146,27 @@ more_rows :: proc(client: ^Client, group: Album_Group = .Album) -> bool {
 		if group == .Single {section = &client.detail.singles}
 		if !section.has_more {return false}
 		offset = section.next_offset
+	} else if target_offset >= 0 {
+		offset = target_offset
 	}
+	// Native session playlists read over spclient, not the shared Web API quota,
+	// so only pace Web API sources (existing failure/429 backoffs still apply).
+	paced := client.detail.source != .Playlist
 	fresh := detail_page_fresh(client.detail.source, client.detail.id, offset, group)
 	if !fresh && time.since(client.page_at) < 0 {return false}
 	request := Request {
-		kind    = .More,
-		source  = client.detail.source,
-		id      = strings.clone(client.detail.id),
-		offset  = offset,
-		group   = group,
-		refresh = client.detail.source == .Playlist && client.detail.id == client.stale_playlist,
+		kind     = .More,
+		source   = client.detail.source,
+		id       = strings.clone(client.detail.id),
+		offset   = offset,
+		group    = group,
+		refresh  = client.detail.source == .Playlist && client.detail.id == client.stale_playlist,
+		revision = strings.clone(client.detail.revision),
 	}
 	queue_request(client, &request) or_return
 	client.detail_loading = true
 	client.detail_loading_at = time.time_add(time.now(), DETAIL_LOADING_DELAY)
-	if !fresh {client.page_at = time.time_add(time.now(), PAGE_INTERVAL)}
+	if paced && !fresh {client.page_at = time.time_add(time.now(), PAGE_INTERVAL)}
 	return true
 }
 
@@ -1402,11 +1451,23 @@ apply :: proc(client: ^Client, result: Result) {
 					client.detail.total = client.detail.albums.total + client.detail.singles.total
 					client.detail.has_more =
 						client.detail.albums.has_more || client.detail.singles.has_more
-				} else {
+				} else if local.offset == 0 &&
+				   len(client.detail.pages) == 0 &&
+				   len(client.detail.rows) > 0 {
 					for row in local.rows {append(&client.detail.rows, clone_row(row, allocator))}
 					client.detail.total = local.total
 					client.detail.next_offset = local.next_offset
 					client.detail.has_more = local.has_more
+					client.detail.rows_version += 1
+				} else {
+					merge_detail_page(
+						&client.detail,
+						local.offset,
+						local.rows[:],
+						local.total,
+						local.has_more,
+						allocator,
+					)
 				}
 			}
 			diagnostic.result(
