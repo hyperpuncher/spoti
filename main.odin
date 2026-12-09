@@ -1608,9 +1608,6 @@ app_persist :: proc(app: ^App, frame: ^Frame) {
 	// the Ready packet, so watch every field, not only the URI.
 	// The state holds the saved copy; no shadow variables.
 	detail_ready := app.library_client.detail.ready
-	detail_closed :=
-		!detail_pane_open(&app.library_client, app.restore_pending) &&
-		len(app.app_state.last_collection) > 0
 	collection_changed :=
 		detail_ready &&
 		!detail_matches_uri(app.library_client.detail, app.app_state.last_collection)
@@ -1619,7 +1616,6 @@ app_persist :: proc(app: ^App, frame: ^Frame) {
 	   app.title != played_state.title ||
 	   app.artist != played_state.artist ||
 	   app.player_cover != played_state.cover ||
-	   detail_closed ||
 	   (detail_ready &&
 			   (collection_changed ||
 					   app.app_state.last_saved != app.library_client.detail.liked)) {
@@ -1632,10 +1628,6 @@ app_persist :: proc(app: ^App, frame: ^Frame) {
 			replace_string(&app.app_state.last_collection, collection)
 			replace_string(&app.app_state.last_name, app.library_client.detail.name)
 			app.app_state.last_saved = app.library_client.detail.liked
-		} else if detail_closed {
-			replace_string(&app.app_state.last_collection, "")
-			replace_string(&app.app_state.last_name, "")
-			app.app_state.last_saved = false
 		}
 		app.state_dirty = true
 	}
