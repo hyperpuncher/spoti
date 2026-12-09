@@ -68,6 +68,7 @@ app_events :: proc(app: ^App, frame: ^Frame) -> (bool, bool) {
 	   app.volume_dragging ||
 	   app.scrollbar_drag.container != "" ||
 	   app.fx_animating ||
+	   app.sidebar_motion.animating ||
 	   fades_animating ||
 	   app.first_frame ||
 	   app.pending_redraw ||

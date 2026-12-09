@@ -528,6 +528,7 @@ App :: struct {
 	state_saver:            State_Saver,
 	filter:                 library.Kind,
 	sidebar_width:          f32,
+	sidebar_motion:         Sidebar_Motion,
 	state_dirty:            bool,
 	order_dirty:            bool,
 	pending_redraw:         bool,
@@ -758,6 +759,9 @@ main :: proc() {
 		free_hero_cache(&app.hero_cache)
 		if app.mpris_active {mpris.close()}
 	}
+	// The library root is always the first history entry so back returns to it
+	// from either a user click or a startup-restored collection.
+	nav_commit(&app.nav, Nav_State{filter = app.filter})
 	app.volume = app.app_state.volume
 	app.last = sdl.GetTicksNS()
 	app.first_frame = true
@@ -770,6 +774,7 @@ main :: proc() {
 			has_event ||
 			app.first_frame ||
 			app.fx_animating ||
+			app.sidebar_motion.animating ||
 			fades_animating ||
 			app.pending_redraw
 		app.pending_redraw = false
@@ -978,18 +983,6 @@ app_library :: proc(app: ^App, frame: ^Frame) {
 	}
 	if app.restore_pending && app.library_client.state == .Ready {
 		app.restore_pending = false
-		// The library root is always the first history entry, so a restored
-		// collection lands on top of it and back closes it again.
-		nav_commit(
-			&app.nav,
-			nav_capture(
-				&app.library_client,
-				app.filter,
-				app.search_mode,
-				app.search_kind,
-				app.input,
-			),
-		)
 		if !app.library_client.detail.ready &&
 		   !app.library_client.detail_loading &&
 		   len(app.app_state.last_collection) > 0 {
@@ -1483,6 +1476,16 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 		app.smooth[.Detail].target = 0
 		app.smooth[.Detail].active = false
 	}
+	shown_sidebar, target_sidebar := sidebar_motion_step(
+		&app.sidebar_motion,
+		app.sidebar_width,
+		f32(app.width),
+		frame.density,
+		dt,
+		detail_pane_open(&app.library_client, app.restore_pending),
+		app.queue_open,
+		app.resizing,
+	)
 	when ODIN_OS == .Windows {view.caption_width = ui.windows_caption_width(app.state.window)}
 	commands: clay.ClayArray(clay.RenderCommand)
 	visible: Frame_Visible
@@ -1494,7 +1497,7 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 			app.filter,
 			&app.textures,
 			&fx,
-			app.sidebar_width,
+			shown_sidebar,
 			f32(app.width),
 			f32(app.height),
 			card_text_height,
@@ -1502,6 +1505,7 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 			frame.density,
 			&app.state,
 			&app.hero_cache,
+			target_sidebar,
 		)
 		// Current dimensions are known only after layout. If history changes
 		// the offset, rebuild the visible rows and commands before drawing.
@@ -1604,6 +1608,9 @@ app_persist :: proc(app: ^App, frame: ^Frame) {
 	// the Ready packet, so watch every field, not only the URI.
 	// The state holds the saved copy; no shadow variables.
 	detail_ready := app.library_client.detail.ready
+	detail_closed :=
+		!detail_pane_open(&app.library_client, app.restore_pending) &&
+		len(app.app_state.last_collection) > 0
 	collection_changed :=
 		detail_ready &&
 		!detail_matches_uri(app.library_client.detail, app.app_state.last_collection)
@@ -1612,6 +1619,7 @@ app_persist :: proc(app: ^App, frame: ^Frame) {
 	   app.title != played_state.title ||
 	   app.artist != played_state.artist ||
 	   app.player_cover != played_state.cover ||
+	   detail_closed ||
 	   (detail_ready &&
 			   (collection_changed ||
 					   app.app_state.last_saved != app.library_client.detail.liked)) {
@@ -1624,6 +1632,10 @@ app_persist :: proc(app: ^App, frame: ^Frame) {
 			replace_string(&app.app_state.last_collection, collection)
 			replace_string(&app.app_state.last_name, app.library_client.detail.name)
 			app.app_state.last_saved = app.library_client.detail.liked
+		} else if detail_closed {
+			replace_string(&app.app_state.last_collection, "")
+			replace_string(&app.app_state.last_name, "")
+			app.app_state.last_saved = false
 		}
 		app.state_dirty = true
 	}

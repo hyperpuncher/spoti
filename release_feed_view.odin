@@ -127,7 +127,7 @@ release_feed_page :: proc(
 	{
 		layout = {
 			layoutDirection = .TopToBottom,
-			sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
+			sizing = {width = clay.SizingFixed(width), height = clay.SizingGrow()},
 			padding = {right = u16(SCROLLBAR_OUTSET * d)},
 		},
 	},

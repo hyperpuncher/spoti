@@ -2,6 +2,7 @@ package main
 
 import "base:runtime"
 import "core:math"
+import "core:slice"
 import "core:sync/chan"
 import "core:testing"
 import "core:thread"
@@ -781,6 +782,142 @@ right_click_keeps_track_row_highlighted :: proc(t: ^testing.T) {
 	)
 	_, found1_after := rect_color(&commands, clay.ID("track_row", 1))
 	testing.expect(t, !found1_after)
+	testing.expect_value(t, errors, 0)
+}
+
+@(test)
+full_width_library_expands_and_eases_to_sidebar_on_selection :: proc(t: ^testing.T) {
+	errors := 0
+	density: f32 = 1
+	memory := layout_test_init(&density, &errors, {1280, 820})
+	defer {clay.SetCurrentContext(nil); delete(memory)}
+
+	client: library.Client
+	client.pages[.Albums].items = make([dynamic]library.Entry, 40)
+	defer delete(client.pages[.Albums].items)
+	slice.fill(client.pages[.Albums].items[:], library.Entry{name = "Album", subtitle = "Artist"})
+	textures := Textures {
+		by_key = make(map[u64]^sdl.Texture),
+	}
+	defer {delete(textures.by_key); delete(textures.requested)}
+	anims := make(map[u32]Button_Fx)
+	defer delete(anims)
+	fx := Button_Fx_Ctx {
+		anims = &anims,
+	}
+	app_state: State
+	motion: Sidebar_Motion
+	run :: proc(
+		c: ^library.Client,
+		s: ^State,
+		tex: ^Textures,
+		f: ^Button_Fx_Ctx,
+		w: f32,
+		target: f32 = 0,
+	) {
+		clay.UpdateScrollContainers(false, {}, 0)
+		_, _ = layout({}, c, s, .Albums, tex, f, w, 1280, 820, 26, 0, 1, nil, nil, target)
+	}
+
+	// First frame snaps to expanded width (with right-edge gap); window resizes track 1:1.
+	shown, target := sidebar_motion_step(
+		&motion,
+		DEFAULT_SIDEBAR_WIDTH,
+		1280,
+		1,
+		0,
+		false,
+		false,
+		false,
+	)
+	testing.expect_value(t, shown, f32(1280 - SIDEBAR_EXPANDED_GAP))
+	testing.expect(t, !motion.animating && target == 0 && sidebar_columns(shown - 36, 1) > 4)
+	resized, _ := sidebar_motion_step(
+		&motion,
+		DEFAULT_SIDEBAR_WIDTH,
+		1440,
+		1,
+		1.0 / 60,
+		false,
+		false,
+		false,
+	)
+	testing.expect(t, resized == f32(1440 - SIDEBAR_EXPANDED_GAP) && !motion.animating)
+	shown, _ = sidebar_motion_step(
+		&motion,
+		DEFAULT_SIDEBAR_WIDTH,
+		1280,
+		1,
+		1.0 / 60,
+		false,
+		false,
+		false,
+	)
+	testing.expect_value(
+		t,
+		sidebar_target_width(DEFAULT_SIDEBAR_WIDTH, 1280, 1, false, true),
+		f32(1280 - QUEUE_WIDTH),
+	)
+	// Wide saved sidebar clamps to half the viewport on smaller screens.
+	testing.expect_value(t, sidebar_target_width(1100, 1280, 1, true, false), f32(640))
+
+	run(&client, &app_state, &textures, &fx, shown)
+	grid := clay.GetElementData(clay.ID("library_grid"))
+	testing.expect(t, grid.found && grid.boundingBox.width > 1200)
+	testing.expect(t, !clay.GetElementData(clay.ID("sidebar_handle")).found)
+	testing.expect(t, !clay.GetElementData(clay.ID("detail_rows")).found)
+
+	// Selecting a collection eases cleanly in 220ms without jumping on a huge idle dt.
+	client.detail.ready, client.detail.name, client.detail.label = true, "Album", "Album"
+	client.detail.rows = make([dynamic]library.Track_Row, 40)
+	defer delete(client.detail.rows)
+	slice.fill(
+		client.detail.rows[:],
+		library.Track_Row{uri = "spotify:track:t", name = "Track", duration_ms = 180_000},
+	)
+	shown, target = sidebar_motion_step(
+		&motion,
+		DEFAULT_SIDEBAR_WIDTH,
+		1280,
+		1,
+		10.0,
+		true,
+		false,
+		false,
+	)
+	testing.expect(
+		t,
+		motion.animating && shown < 1280 - SIDEBAR_EXPANDED_GAP && shown > DEFAULT_SIDEBAR_WIDTH,
+	)
+	run(&client, &app_state, &textures, &fx, shown, target)
+	for steps := 0; motion.animating && steps < 30; steps += 1 {
+		shown, target = sidebar_motion_step(
+			&motion,
+			DEFAULT_SIDEBAR_WIDTH,
+			1280,
+			1,
+			1.0 / 60,
+			true,
+			false,
+			false,
+		)
+	}
+	testing.expect(t, !motion.animating && target == 0 && shown == DEFAULT_SIDEBAR_WIDTH)
+
+	// Closing a settled detail back to root must not emit FloatingContainerParentNotFound.
+	run(&client, &app_state, &textures, &fx, shown)
+	client.detail.ready = false
+	shown, target = sidebar_motion_step(
+		&motion,
+		DEFAULT_SIDEBAR_WIDTH,
+		1280,
+		1,
+		1.0 / 60,
+		false,
+		false,
+		false,
+	)
+	run(&client, &app_state, &textures, &fx, shown, target)
 	testing.expect_value(t, errors, 0)
 }
 

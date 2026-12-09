@@ -428,7 +428,7 @@ sort_button :: proc(
 
 SIDEBAR_COMPACT_MAX :: 640
 
-// Keep 2 to 4 columns up to SIDEBAR_COMPACT_MAX, then scale smoothly on wider sidebars.
+// Keep 2 to 4 columns up to SIDEBAR_COMPACT_MAX, then scale smoothly on wider sidebars and full-width.
 sidebar_columns :: proc(usable, d: f32) -> int {
 	if usable <= (SIDEBAR_COMPACT_MAX - 36) * d {return clamp(int(usable / (140 * d)), 2, 4)}
 	return max(4, int(usable / (160 * d)))
@@ -444,7 +444,7 @@ sidebar :: proc(
 	active: library.Kind,
 	searching: bool,
 	textures: ^Textures,
-	width, viewport_height, card_text_height, d, dt: f32,
+	width, grid_width, viewport_height, card_text_height, d, dt: f32,
 	drop_target: int,
 ) -> (
 	visible: Visible_Items,
@@ -509,9 +509,13 @@ sidebar :: proc(
 		},
 		) {
 			// Cards own their padding, so rows do not add a second outer gap.
-			usable := max(180 * d, width * d - 36 * d)
-			columns := sidebar_columns(usable, d)
-			card_width := usable / f32(columns)
+			// Lock card_width to the destination width during transitions so card
+			// text stays cached while columns smoothly settle with zero end pop.
+			target_usable := max(180 * d, grid_width * d - 36 * d)
+			card_width := target_usable / f32(sidebar_columns(target_usable, d))
+			live_usable := max(180 * d, width * d - 36 * d)
+			columns :=
+				abs(grid_width - width) > 0.5 ? max(2, int(math.ceil((live_usable - 0.5) / card_width))) : sidebar_columns(live_usable, d)
 			row_height := card_row_height(card_width, card_text_height, d)
 			visible = scroll_items(
 				"library_grid",
@@ -1686,6 +1690,8 @@ detail_page :: proc(
 	ui_state: ^ui.State,
 	visible: ^Frame_Visible,
 	hero_cache: ^Hero_Cache = nil,
+) -> (
+	has_scroll: bool,
 ) {
 	if client.release_feed.open {
 		release_feed_page(
@@ -1700,47 +1706,40 @@ detail_page :: proc(
 			ui_state,
 			&visible.feed,
 		)
-		return
+		return true
 	}
 	detail := &client.detail
 	if clay.UI()(
 	{
 		layout = {
 			layoutDirection = .TopToBottom,
-			sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
+			sizing = {width = clay.SizingFixed(available_width), height = clay.SizingGrow()},
 			padding = {right = u16(SCROLLBAR_OUTSET * d)},
 		},
 	},
 	) {
 		if client.detail_loading && (!detail.ready || detail.header_pending) {
 			loading_spinner(fx, d)
-			return
+			return false
 		}
 		// A ready detail can be only a card preview. Keep it on failed opens too.
 		if !detail.ready {
-			if clay.UI()(
-			{
-				layout = {
-					layoutDirection = .TopToBottom,
-					sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
-					padding = clay.PaddingAll(u16(32 * d)),
-					childGap = u16(12 * d),
+			if client.detail_error != 0 {
+				if clay.UI()(
+				{
+					layout = {
+						layoutDirection = .TopToBottom,
+						sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
+						padding = clay.PaddingAll(u16(32 * d)),
+						childGap = u16(12 * d),
+					},
 				},
-			},
-			) {
-				title :=
-					client.detail_error != 0 ? "Could not open this page" : "Pick a playlist, album or artist"
-				clay.Text(title, {fontSize = 26, textColor = theme.text})
-				if client.detail_error != 0 {
+				) {
+					clay.Text("Could not open this page", {fontSize = 26, textColor = theme.text})
 					detail_error_notice(client, d)
-				} else {
-					clay.Text(
-						"Covers and track lists load from your own Spotify account.",
-						{fontSize = 14, textColor = theme.muted},
-					)
 				}
 			}
-			return
+			return false
 		}
 		detail_hero(detail, textures, ui_state, available_width, viewport_height, d, hero_cache)
 		if clay.UI()(
@@ -1861,6 +1860,7 @@ detail_page :: proc(
 				ui_state,
 				visible,
 			)
+			has_scroll = true
 		} else if detail.source == .Playlist && detail.rows_error != 0 {
 			if clay.UI()(
 			{
@@ -1897,6 +1897,8 @@ detail_page :: proc(
 				d,
 				ui_state,
 			)
+			has_scroll = true
 		}
 	}
+	return
 }

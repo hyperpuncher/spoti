@@ -63,11 +63,92 @@ apply_theme :: proc(dark: bool) {
 
 SIDEBAR_MIN :: 320
 SIDEBAR_MAX :: 1280
+SIDEBAR_EXPANDED_GAP :: 8
+SIDEBAR_EASE_DURATION :: f32(0.22)
 
 // Split sidebar caps at half the viewport (within SIDEBAR_MIN..SIDEBAR_MAX)
 // so wide monitors can drag past 4 columns while smaller windows stay readable.
 sidebar_max_width :: proc(viewport_width, d: f32) -> f32 {
 	return clamp(viewport_width / max(d, 1) * 0.5, SIDEBAR_MIN, SIDEBAR_MAX)
+}
+
+// True while the right pane has content to show (a detail page, loading,
+// error, or What's New) or a startup collection restore is pending.
+detail_pane_open :: proc(client: ^library.Client, restore_pending := false) -> bool {
+	return(
+		restore_pending ||
+		client.release_feed.open ||
+		client.detail.ready ||
+		client.detail_loading ||
+		client.detail_error != 0 \
+	)
+}
+
+// Animated logical sidebar width. Snaps on first frame, divider drag, and
+// window resize; cubic ease-out when opening/closing the right pane or queue.
+Sidebar_Motion :: struct {
+	shown:      f32,
+	start:      f32,
+	elapsed:    f32,
+	animating:  bool,
+	pane_open:  bool,
+	queue_open: bool,
+}
+
+// Target logical sidebar width: full viewport minus the right-edge gap when
+// no right pane is open (or minus Queue when toggled), otherwise split width.
+sidebar_target_width :: proc(
+	saved_width, viewport_width, d: f32,
+	pane_open, queue_open: bool,
+) -> f32 {
+	clamped := clamp(saved_width, SIDEBAR_MIN, sidebar_max_width(viewport_width, d))
+	if pane_open {return clamped}
+	margin := queue_open ? f32(QUEUE_WIDTH) : f32(SIDEBAR_EXPANDED_GAP)
+	return max(clamped, viewport_width / max(d, 1) - margin)
+}
+
+sidebar_motion_step :: proc(
+	motion: ^Sidebar_Motion,
+	saved_width, viewport_width, d, dt: f32,
+	pane_open, queue_open, resizing: bool,
+) -> (
+	shown, target: f32,
+) {
+	target = sidebar_target_width(saved_width, viewport_width, d, pane_open, queue_open)
+	if motion.shown <= 0 || resizing {
+		motion^ = {
+			shown      = target,
+			pane_open  = pane_open,
+			queue_open = queue_open,
+		}
+		return target, 0
+	}
+	if pane_open != motion.pane_open || (!pane_open && queue_open != motion.queue_open) {
+		motion.start = motion.shown
+		motion.elapsed = 0
+		motion.pane_open, motion.queue_open = pane_open, queue_open
+		motion.animating = abs(target - motion.shown) > 0.5
+	}
+	if !motion.animating {
+		motion.shown = target
+		return target, 0
+	}
+	motion.elapsed += clamp(dt, 0, 1.0 / 30.0)
+	progress := clamp(motion.elapsed / SIDEBAR_EASE_DURATION, 0, 1)
+	inv := 1 - progress
+	motion.shown = motion.start + (target - motion.start) * (1 - inv * inv * inv)
+	if progress >= 1 || abs(target - motion.shown) <= 0.5 {
+		motion.shown = target
+		motion.animating = false
+		return target, 0
+	}
+	return motion.shown, target
+}
+
+@(private)
+pane_queue_width :: proc(right_width, d: f32, pane_open, queue_open: bool) -> f32 {
+	if !queue_open {return 0}
+	return !pane_open || right_width < (QUEUE_WIDTH + 280) * d ? right_width : QUEUE_WIDTH * d
 }
 // The player seek bar stays a comfortable length on very wide windows.
 SEEK_MAX_WIDTH :: 620
@@ -1044,6 +1125,7 @@ layout :: proc(
 	sidebar_width, viewport_width, viewport_height, card_text_height, dt, d: f32,
 	ui_state: ^ui.State,
 	hero_cache: ^Hero_Cache = nil,
+	sidebar_target: f32 = 0,
 ) -> (
 	clay.ClayArray(clay.RenderCommand),
 	Frame_Visible,
@@ -1080,6 +1162,7 @@ layout :: proc(
 	},
 	) {
 		top_bar(view, textures, fx, d)
+		detail_rows_shown, queue_rows_shown: bool
 		if clay.UI()(
 		{layout = {sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()}}},
 		) {
@@ -1097,6 +1180,11 @@ layout :: proc(
 				labels = search_labels[:]
 				active = view.search_kind
 			}
+			pane_open := detail_pane_open(client)
+			animating := sidebar_target > 0 && abs(sidebar_target - sidebar_width) > 0.5
+			settled_sidebar := animating ? sidebar_target : sidebar_width
+			sidebar_px := clamp(sidebar_width * d, 0, viewport_width)
+			sidebar_logical := sidebar_px / max(d, 1)
 			visible.cards = sidebar(
 				client,
 				app_state,
@@ -1107,62 +1195,115 @@ layout :: proc(
 				active,
 				view.search_mode,
 				textures,
-				sidebar_width,
+				sidebar_logical,
+				animating ? settled_sidebar : sidebar_logical,
 				viewport_height,
 				card_text_height,
 				d,
 				dt,
 				view.drag_active ? view.drop_target : -1,
 			)
-			_ = hover(clay.ID("sidebar_handle"), .Resize)
-			if clay.UI(clay.ID("sidebar_handle"))(
-			{layout = {sizing = {width = clay.SizingFixed(6 * d), height = clay.SizingGrow()}}},
-			) {}
-			detail_width := max(0, viewport_width - (sidebar_width + 6) * d)
-			queue_width: f32
-			if view.queue_open {
-				// A narrow window gives the queue the detail pane instead of
-				// compressing both lists below a readable width.
-				queue_width =
-					detail_width < (QUEUE_WIDTH + 280) * d ? detail_width : QUEUE_WIDTH * d
-				detail_width -= queue_width
+			handle_width := pane_open && viewport_width - sidebar_px >= 6 * d ? 6 * d : 0
+			if handle_width > 0 {
+				_ = hover(clay.ID("sidebar_handle"), .Resize)
+				if clay.UI(clay.ID("sidebar_handle"))(
+				{
+					layout = {
+						sizing = {
+							width = clay.SizingFixed(handle_width),
+							height = clay.SizingGrow(),
+						},
+					},
+				},
+				) {}
 			}
-			if !view.queue_open || detail_width > 0 {
-				detail_page(
-					view,
-					client,
-					textures,
-					fx,
+			right_width := max(0, viewport_width - sidebar_px - handle_width)
+			queue_width := pane_queue_width(right_width, d, pane_open, view.queue_open)
+			detail_width := max(0, right_width - queue_width)
+			if pane_open && detail_width > 0 {
+				// Lay out the detail pane at its settled width behind a horizontal
+				// clip during the slide-in so hero and track text never thrash.
+				settled_right := max(
+					0,
+					viewport_width - clamp(settled_sidebar * d, 0, viewport_width) - 6 * d,
+				)
+				detail_layout_width := max(
 					detail_width,
-					viewport_height,
-					card_text_height,
-					dt,
-					d,
-					ui_state,
-					&visible,
-					hero_cache,
+					settled_right - pane_queue_width(settled_right, d, true, view.queue_open),
 				)
+				detail_clipped := detail_width < detail_layout_width - 1
+				if clay.UI()(
+				{
+					layout = {
+						sizing = {
+							width = clay.SizingFixed(detail_width),
+							height = clay.SizingGrow(),
+						},
+					},
+					clip = detail_clipped ? clay.ClipElementConfig{horizontal = true} : {},
+				},
+				) {
+					if detail_page(
+						   view,
+						   client,
+						   textures,
+						   fx,
+						   detail_layout_width,
+						   viewport_height,
+						   card_text_height,
+						   dt,
+						   d,
+						   ui_state,
+						   &visible,
+						   hero_cache,
+					   ) &&
+					   !detail_clipped {
+						detail_rows_shown = true
+					}
+				}
 			}
-			if view.queue_open {
-				visible.queue = queue_panel(
-					view,
-					textures,
-					fx,
-					queue_width,
-					viewport_height,
-					d,
-					ui_state,
-				)
+			if view.queue_open && queue_width > 0 {
+				queue_clipped := animating && queue_width < QUEUE_WIDTH * d - 1
+				queue_layout_width := queue_clipped ? QUEUE_WIDTH * d : queue_width
+				if clay.UI()(
+				{
+					layout = {
+						sizing = {
+							width = clay.SizingFixed(queue_width),
+							height = clay.SizingGrow(),
+						},
+					},
+					clip = queue_clipped ? clay.ClipElementConfig{horizontal = true} : {},
+				},
+				) {
+					visible.queue = queue_panel(
+						view,
+						textures,
+						fx,
+						queue_layout_width,
+						viewport_height,
+						d,
+						ui_state,
+					)
+				}
+				queue_rows_shown = !queue_clipped
 			}
 		}
 		// Breathing room between the content row and the player bar.
 		if clay.UI()(
-		{layout = {sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(8 * d)}}},
+		{
+			layout = {
+				sizing = {
+					width = clay.SizingGrow(),
+					height = clay.SizingFixed(SIDEBAR_EXPANDED_GAP * d),
+				},
+			},
+		},
 		) {}
 		player_bar(view, textures, fx, ui_state, viewport_width, d)
 		scrollbar("library_grid", "library_scrollbar", d)
-		scrollbar("detail_rows", "detail_scrollbar", d)
-		if view.queue_open {scrollbar("queue_rows", "queue_scrollbar", d)}
+		if detail_rows_shown {scrollbar("detail_rows", "detail_scrollbar", d)}
+		if queue_rows_shown {scrollbar("queue_rows", "queue_scrollbar", d)}
 		context_menu(view.menu, textures, ui_state, viewport_width, viewport_height, d)
 		device_panel(view, textures, d)
 		drag_ghost(view, d)
