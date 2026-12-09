@@ -14,6 +14,7 @@ import curl "vendor:curl"
 Options :: struct {
 	bearer:        string, // empty for signed CDN URLs; never forward account tokens
 	connection_id: string, // Dealer connection header; never logged
+	accept:        string, // optional Accept header, e.g. "application/json"
 	range:         string, // optional HTTP byte range, e.g. "0-65535"
 	method:        string, // PUT or DELETE with an empty body; empty keeps GET/POST
 	limit:         int,
@@ -254,15 +255,10 @@ request :: proc(
 	if limit == 0 {limit = 64 * 1024}
 	if !strings.has_prefix(address, "https://") ||
 	   strings.contains(address, "\x00") ||
-	   strings.contains(options.bearer, "\r") ||
-	   strings.contains(options.bearer, "\n") ||
-	   strings.contains(options.bearer, "\x00") ||
-	   strings.contains(options.connection_id, "\r") ||
-	   strings.contains(options.connection_id, "\n") ||
-	   strings.contains(options.connection_id, "\x00") ||
-	   strings.contains(options.range, "\r") ||
-	   strings.contains(options.range, "\n") ||
-	   strings.contains(options.range, "\x00") ||
+	   strings.contains_any(options.bearer, "\r\n\x00") ||
+	   strings.contains_any(options.connection_id, "\r\n\x00") ||
+	   strings.contains_any(options.accept, "\r\n\x00") ||
+	   strings.contains_any(options.range, "\r\n\x00") ||
 	   limit < 0 ||
 	   limit > 32 * 1024 * 1024 {
 		return nil, 0, false
@@ -373,6 +369,12 @@ request :: proc(
 			options.connection_id,
 			allocator = context.temp_allocator,
 		)
+		extended := curl.slist_append(headers, line)
+		if extended == nil {return nil, 0, false}
+		headers = extended
+	}
+	if options.accept != "" {
+		line := fmt.caprintf("Accept: %s", options.accept, allocator = context.temp_allocator)
 		extended := curl.slist_append(headers, line)
 		if extended == nil {return nil, 0, false}
 		headers = extended
