@@ -542,11 +542,13 @@ open_menu_at :: proc(
 	}
 	for index in visible.tracks.first ..< visible.tracks.last {
 		if !hit_clipped("track_row", "detail_rows", point, u32(index)) {continue}
+		slot, loaded, _ := library.detail_visual_slot(client.detail, index)
+		if !loaded || client.detail.rows[slot].uri == "" {return}
 		removable :=
 			client.detail.source == .Playlist &&
 			(len(client.detail.owner_id) > 0 && client.detail.owner_id == client.me_id ||
 					client.detail.collaborative)
-		open_track_menu(menu, point, index, client.detail.rows[index].uri, removable)
+		open_track_menu(menu, point, slot, client.detail.rows[slot].uri, removable)
 		return
 	}
 	for index in visible.cards.first ..< visible.cards.last {

@@ -40,7 +40,9 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 					}
 				}
 			}
-		} else if app.drag_index >= 0 && app.drag_index < len(app.library_client.detail.rows) {
+		} else if app.drag_index >= 0 &&
+		   app.drag_index < len(app.library_client.detail.rows) &&
+		   app.library_client.detail.rows[app.drag_index].uri != "" {
 			index := app.drag_index
 			frame.track_selected = app_queue_detail(app, index)
 			if frame.track_selected {

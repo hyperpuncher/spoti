@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:math"
+import "core:slice"
 import "core:strings"
 import "core:time"
 import library "spotify/library"
@@ -851,11 +852,13 @@ track_row_list :: proc(
 ) {
 	list_spacer(visible.before - gap)
 	for index in visible.first ..< visible.last {
-		if index >= len(detail.rows) {
+		slot, loaded, ok := library.detail_visual_slot(detail^, index)
+		if !ok {continue}
+		if !loaded {
 			track_skeleton(index, d)
 			continue
 		}
-		row := &detail.rows[index]
+		row := &detail.rows[slot]
 		track_list_row(
 			row,
 			index,
@@ -978,7 +981,7 @@ track_table :: proc(
 		) {
 			visible = scroll_items(
 				"detail_rows",
-				detail_item_count(len(detail.rows), detail.total, detail.has_more),
+				library.detail_visual_count(detail^),
 				1,
 				ROW_HEIGHT * d + gap,
 				viewport_height,
@@ -1401,7 +1404,11 @@ detail_play_enabled :: proc(client: ^library.Client) -> bool {
 }
 
 detail_rows_ready :: proc(client: ^library.Client) -> bool {
-	return client.detail.ready && client.detail.rows_error == 0 && len(client.detail.rows) > 0
+	return(
+		client.detail.ready &&
+		client.detail.rows_error == 0 &&
+		slice.any_of_proc(client.detail.rows[:], library.row_loaded) \
+	)
 }
 
 count_text :: proc(value: i64) -> string {
@@ -1441,12 +1448,14 @@ hero_metadata :: proc(detail: ^library.Detail) -> (metadata, summary: string) {
 	metadata = strings.join(parts[:used], " • ", context.temp_allocator)
 	if detail.source == .Artist {return metadata, ""}
 	// A loaded page is not a collection total. Do not fetch extra pages here.
+	visible_total := library.detail_visual_count(detail^)
 	if detail.has_more ||
 	   detail.rows_error != 0 ||
-	   len(detail.rows) == 0 ||
-	   len(detail.rows) != detail.total {return}
+	   visible_total == 0 ||
+	   len(detail.pages) == 0 && len(detail.rows) != detail.total {return}
 	duration_ms: i64
 	for row in detail.rows {
+		if !library.row_loaded(row) {continue}
 		if row.duration_ms <= 0 || i64(row.duration_ms) > max(i64) - duration_ms {return}
 		duration_ms += i64(row.duration_ms)
 	}

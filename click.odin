@@ -122,7 +122,8 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 							replace_string(&app.release_play_uri, app.menu.uri)
 						}
 					} else if app.menu.track >= 0 &&
-					   app.menu.track < len(app.library_client.detail.rows) {
+					   app.menu.track < len(app.library_client.detail.rows) &&
+					   app.library_client.detail.rows[app.menu.track].uri != "" {
 						frame.track_selected = app_queue_detail(app, app.menu.track)
 					}
 				case .Song_Radio:
@@ -432,51 +433,54 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 						) {continue}
 						// A linked artist opens its own page instead of
 						// playing the row. Same compound IDs as the layout.
-						if index < len(app.library_client.detail.rows) {
-							row := app.library_client.detail.rows[index]
-							slot := u32(index - visible.tracks.first)
-							if link := artist_link_at(
-								row.artist_links,
-								"artist_link",
-								artist_link_id(slot, 0),
-								frame.mouse_click,
-							); link != nil {
-								handled = open_entry_page(
-									&app.nav_ctx,
-									library.Entry{name = link.name, uri = link.uri},
-								)
-							}
-							if !handled &&
-							   row.album_uri != "" &&
-							   hit_clipped(
-								   "album_link",
-								   "detail_rows",
-								   frame.mouse_click,
-								   u32(index),
-							   ) {
-								handled = open_entry_page(
-									&app.nav_ctx,
-									library.Entry {
-										name = row.album,
-										uri = row.album_uri,
-										image = row.image,
-									},
-								)
-							}
-							if handled {break}
+						row_slot, loaded, _ := library.detail_visual_slot(
+							app.library_client.detail,
+							index,
+						)
+						if !loaded || app.library_client.detail.rows[row_slot].uri == "" {break}
+						row := app.library_client.detail.rows[row_slot]
+						slot := u32(index - visible.tracks.first)
+						if link := artist_link_at(
+							row.artist_links,
+							"artist_link",
+							artist_link_id(slot, 0),
+							frame.mouse_click,
+						); link != nil {
+							handled = open_entry_page(
+								&app.nav_ctx,
+								library.Entry{name = link.name, uri = link.uri},
+							)
 						}
+						if !handled &&
+						   row.album_uri != "" &&
+						   hit_clipped(
+							   "album_link",
+							   "detail_rows",
+							   frame.mouse_click,
+							   u32(index),
+						   ) {
+							handled = open_entry_page(
+								&app.nav_ctx,
+								library.Entry {
+									name = row.album,
+									uri = row.album_uri,
+									image = row.image,
+								},
+							)
+						}
+						if handled {break}
 						// Arm a drag instead of playing: the play only fires
 						// on release without a drag, so a drop onto a
 						// playlist never also starts the track.
 						ui.editor_set_text(&app.editor, "")
 						app.drag_candidate = true
 						app.dragging = false
-						app.drag_index = index
+						app.drag_index = row_slot
 						app.drag_start = frame.mouse_click
 						delete(app.drag_uri)
-						app.drag_uri = strings.clone(app.library_client.detail.rows[index].uri)
+						app.drag_uri = strings.clone(row.uri)
 						delete(app.drag_label)
-						app.drag_label = strings.clone(app.library_client.detail.rows[index].name)
+						app.drag_label = strings.clone(row.name)
 						handled = true
 						break
 					}

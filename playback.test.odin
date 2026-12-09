@@ -270,14 +270,20 @@ manual_queue_additions_keep_fifo_priority_and_collection_paging :: proc(t: ^test
 	testing.expect_value(t, app.play_queue[1].name, "Queued one")
 	testing.expect_value(t, app.play_queue[2].name, "Queued two")
 	app.play_index = reorder_play_queue(app.play_queue[:], app.play_index, false)
-	append_play_queue_tail(&app.play_queue, []library.Track_Row{{uri = "third"}})
+	detail: library.Detail
+	defer library.free_detail(&detail)
+	if alloc, ok := library.init_arena(&detail.arena); testing.expect(t, ok) {
+		rows := [3]library.Track_Row{{uri = "first"}, {uri = "second"}, {uri = "third"}}
+		library.merge_detail_page(&detail, 0, rows[:], 3, false, alloc)
+		testing.expect(t, sync_play_queue_rows(&app, &detail))
+	}
 	testing.expect_value(t, app.play_queue[3].uri, "second")
 	testing.expect_value(t, app.play_queue[4].uri, "third")
 	testing.expect(
 		t,
 		discard_play_track(&app.play_queue, "duplicate", &app.play_index, &app.queue_rows),
 	)
-	testing.expect_value(t, app.queue_rows, 2)
+	testing.expect_value(t, app.queue_rows, 3)
 	testing.expect_value(t, len(app.play_queue), 3)
 }
 
@@ -494,4 +500,48 @@ selecting_a_track_syncs_footer_title_artist_and_cover_together :: proc(t: ^testi
 	testing.expect_value(t, app.title, "NO DUBS")
 	testing.expect_value(t, app.artist, "Nosaint")
 	testing.expect_value(t, app.footer_uri, "spotify:track:second")
+}
+
+@(test)
+sparse_detail_playback_maps_row_order_and_syncs_earlier_pages :: proc(t: ^testing.T) {
+	app := App {
+		play_index = -1,
+	}
+	defer {
+		delete(app.selected)
+		delete(app.title)
+		delete(app.artist)
+		delete(app.player_cover)
+		delete(app.footer_uri)
+		delete(app.queue_detail)
+		free_play_queue(&app.play_queue)
+		library.free_detail(&app.library_client.detail)
+	}
+	detail := &app.library_client.detail
+	allocator, ok := library.init_arena(&detail.arena)
+	if !testing.expect(t, ok) {return}
+	detail.ready, detail.source, detail.id = true, .Playlist, "noice"
+	first := [1]library.Track_Row{{uri = "spotify:track:0", name = "Zero"}}
+	bottom := [2]library.Track_Row {
+		{uri = "spotify:track:150", name = "Bottom A"},
+		{uri = "spotify:track:151", name = "Bottom B"},
+	}
+	library.merge_detail_page(detail, 0, first[:], 152, true, allocator)
+	library.merge_detail_page(detail, 150, bottom[:], 152, false, allocator)
+
+	// Clicking row 151 plays Bottom B and skips unloaded holes 1..149.
+	if !testing.expect(t, app_queue_detail(&app, 151)) {return}
+	testing.expect_value(t, len(app.play_queue), 3)
+	testing.expect_value(t, app.play_index, 2)
+	testing.expect_value(t, app.selected, "spotify:track:151")
+
+	// Scrolling up loads page 100 and inserts it before 150 without shifting the active track.
+	mid := [1]library.Track_Row{{uri = "spotify:track:100", name = "Middle"}}
+	library.merge_detail_page(detail, 100, mid[:], 152, true, allocator)
+	testing.expect(t, sync_play_queue_rows(&app, detail))
+	testing.expect_value(t, len(app.play_queue), 4)
+	testing.expect_value(t, app.play_index, 3)
+	testing.expect_value(t, app.play_queue[app.play_index].uri, "spotify:track:151")
+	testing.expect_value(t, app.play_queue[1].uri, "spotify:track:100")
+	testing.expect_value(t, app.play_queue[2].uri, "spotify:track:150")
 }

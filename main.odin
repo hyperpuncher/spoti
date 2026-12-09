@@ -314,7 +314,49 @@ detail_needs_more :: proc(
 		// fetched hidden sections and several extra ten-release pages.
 		return section.has_more && shown.last > shown.first && shown.last >= len(section.items)
 	}
-	return group == .Album && visible.tracks.last >= len(detail.rows) - DETAIL_LOOKAHEAD
+	_, needed := detail_target_offset(client, visible)
+	return group == .Album && needed
+}
+
+// Request the visible track page first (so jumping to the bottom of a long
+// playlist loads in one round trip), then prefetch immediately below and above.
+detail_target_offset :: proc(
+	client: ^library.Client,
+	visible: Frame_Visible,
+) -> (
+	offset: int,
+	needed: bool,
+) {
+	if client.release_feed.open ||
+	   !client.detail.ready ||
+	   !client.detail.has_more ||
+	   client.detail_loading ||
+	   client.detail.source == .Artist {return}
+	first, last := visible.tracks.first, visible.tracks.last
+	if last <= first {return}
+	for span in ([3][2]int{{first, last}, {last, last + DETAIL_LOOKAHEAD}, {max(0, first - DETAIL_LOOKAHEAD), first}}) {
+		if o, ok := library.detail_missing_visual_offset(client.detail, span[0], span[1]); ok {
+			return o, true
+		}
+	}
+	return
+}
+
+queue_target_offset :: proc(app: ^App) -> (offset: int, needed: bool) {
+	if app.worker == nil ||
+	   app.play_index < 0 ||
+	   app.play_index >= len(app.play_queue) ||
+	   app.queue_detail == "" ||
+	   app.library_client.detail.source == .Artist ||
+	   !detail_matches_uri(app.library_client.detail, app.queue_detail) {return}
+	source_row := app.play_queue[app.play_index].source_row
+	if source_row <= 0 {return}
+	current := source_row - 1
+	return library.detail_missing_slot_offset(
+		app.library_client.detail,
+		current,
+		current + DETAIL_LOOKAHEAD + 1,
+	)
 }
 
 // Spend the frame's request budget only when the artwork worker accepts it.
@@ -370,9 +412,10 @@ ensure_covers :: proc(
 		// and stop prefetching while a backlog is still draining so fast
 		// scrolling cannot queue the whole collection as textures.
 		if client.covers_pending < COVER_PENDING_MAX {
-			track_first := min(visible.tracks.first, len(client.detail.rows))
-			track_last := min(visible.tracks.last, len(client.detail.rows))
-			for row in client.detail.rows[track_first:track_last] {
+			for v in visible.tracks.first ..< visible.tracks.last {
+				slot, loaded, _ := library.detail_visual_slot(client.detail, v)
+				if !loaded {continue}
+				row := client.detail.rows[slot]
 				ensure_cover(client, textures, row.image, &budget)
 				ensure_cover(client, textures, row.image_small, &budget)
 			}
@@ -461,6 +504,7 @@ App :: struct {
 	queue_detail:           string,
 	queue_gen:              uint,
 	queue_rows:             int, // collection rows already copied; excludes manual additions
+	queue_version:          u64, // detail.rows_version last synced into play_queue
 	queue_restore_pending:  bool,
 	using editor:           ui.Editor,
 	search_mode:            bool,
@@ -903,16 +947,11 @@ app_library :: proc(app: ^App, frame: ^Frame) {
 	   app.library_client.detail.ready &&
 	   detail_matches_uri(app.library_client.detail, app.queue_detail) &&
 	   app.queue_gen == app.library_client.detail.generation &&
-	   app.queue_rows < len(app.library_client.detail.rows) {
-		append_play_queue_tail(
-			&app.play_queue,
-			app.library_client.detail.rows[app.queue_rows:],
-			app.library_client.detail.image_small,
-		)
-		app.queue_rows = len(app.library_client.detail.rows)
-		stamp_queue_album(&app.play_queue, &app.library_client.detail)
-		app.state_dirty = true
-		frame.redraw = true
+	   app.queue_version != app.library_client.detail.rows_version {
+		if sync_play_queue_rows(app, &app.library_client.detail) {
+			app.state_dirty = true
+			frame.redraw = true
+		}
 	}
 	// Spread texture uploads across frames; draining a backlog at once
 	// stalls a frame for every rounded corner and GPU upload in it.
@@ -1643,18 +1682,16 @@ app_covers :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 	// is loaded, exactly like the reference client. Walking the whole
 	// collection would burn the dev-mode quota bucket on every launch.
 	if !app.search_mode {load_more_near_bottom(&app.library_client, app.filter, frame.density)}
-	queue_needs_more :=
-		app.worker != nil &&
-		app.play_index >= 0 &&
-		app.queue_detail != "" &&
-		detail_matches_uri(app.library_client.detail, app.queue_detail) &&
-		app.library_client.detail.source != .Artist &&
-		app.play_index + DETAIL_LOOKAHEAD >= len(app.play_queue)
-	for group in library.Album_Group {
-		if detail_needs_more(&app.library_client, visible, group) ||
-		   group == .Album && queue_needs_more {
-			if library.more_rows(&app.library_client, group) {frame.redraw = true; break}
+	if app.library_client.detail.source == .Artist {
+		for group in library.Album_Group {
+			if detail_needs_more(&app.library_client, visible, group) {
+				if library.more_rows(&app.library_client, group) {frame.redraw = true; break}
+			}
 		}
+	} else if target, needed := detail_target_offset(&app.library_client, visible); needed {
+		if library.more_rows(&app.library_client, .Album, target) {frame.redraw = true}
+	} else if q_target, q_needed := queue_target_offset(app); q_needed {
+		if library.more_rows(&app.library_client, .Album, q_target) {frame.redraw = true}
 	}
 	ensure_covers(
 		&app.library_client,

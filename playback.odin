@@ -37,6 +37,7 @@ Play_Item :: struct {
 	album_uri:    string,
 	cover:        string,
 	order:        int,
+	source_row:   int, // 1-based collection slot; 0 for manual additions or unknown
 	queued:       bool, // added manually; not a row from the playing collection
 }
 
@@ -85,7 +86,12 @@ discard_play_track :: proc(
 	return index^ >= 0
 }
 
-clone_play_item :: proc(item: $T, order: int, fallback_cover: string = "") -> Play_Item {
+clone_play_item :: proc(
+	item: $T,
+	order: int,
+	fallback_cover: string = "",
+	source_row: int = 0,
+) -> Play_Item {
 	row: library.Track_Row
 	when T == library.Entry {
 		first: [1]library.Artist_Link
@@ -128,13 +134,19 @@ clone_play_item :: proc(item: $T, order: int, fallback_cover: string = "") -> Pl
 		album_uri = strings.clone(row.album_uri),
 		cover = strings.clone(cover),
 		order = order,
+		source_row = source_row,
 	}
 }
 
 build_play_queue :: proc(items: ^[dynamic]Play_Item, rows: []$T, fallback_cover: string = "") {
 	free_play_queue(items)
-	items^ = make([dynamic]Play_Item, 0, len(rows))
-	for item, index in rows {append(items, clone_play_item(item, index, fallback_cover))}
+	count := 0
+	for item in rows {if item.uri != "" {count += 1}}
+	items^ = make([dynamic]Play_Item, 0, count)
+	for item, index in rows {
+		if item.uri == "" {continue}
+		append(items, clone_play_item(item, index, fallback_cover, source_row = index + 1))
+	}
 }
 
 // Manual additions remain FIFO immediately after the current track. Keep
@@ -279,7 +291,22 @@ app_restore_play_queue :: proc(app: ^App) {
 	app.play_queue, played.queue = played.queue, nil
 	app.play_index = played.queue_index
 	app.queue_rows = 0
-	for item in app.play_queue {if !item.queued {app.queue_rows += 1}}
+	has_source_rows := false
+	for item in app.play_queue {
+		if item.queued {continue}
+		app.queue_rows += 1
+		if item.source_row > 0 {has_source_rows = true}
+	}
+	if !has_source_rows && app.queue_rows > 0 {
+		// Older state.json queues lack source_row; recover 1-based slots by order.
+		Slot :: struct {
+			idx, order: int,
+		}
+		slots := make([dynamic]Slot, 0, app.queue_rows, context.temp_allocator)
+		for item, i in app.play_queue {if !item.queued {append(&slots, Slot{i, item.order})}}
+		slice.sort_by(slots[:], proc(a, b: Slot) -> bool {return a.order < b.order})
+		for slot, ordinal in slots {app.play_queue[slot.idx].source_row = ordinal + 1}
+	}
 	replace_string(&app.queue_detail, played.collection)
 	app.queue_restore_pending = played.collection != ""
 }
@@ -330,11 +357,74 @@ load_connect_queue :: proc(app: ^App, uris: []string) {
 // Row, menu, and hero playback share queue ownership and shuffle selection.
 app_queue_detail :: proc(app: ^App, index: int) -> bool {
 	queue_detail_rows(&app.play_queue, &app.library_client.detail)
-	app.queue_rows = len(app.library_client.detail.rows)
+	app.queue_rows = len(app.play_queue)
+	app.queue_version = app.library_client.detail.rows_version
 	stamp_play_queue(&app.queue_detail, &app.queue_gen, app.library_client.detail)
 	if app.library_client.detail.source == .Radio {app.shuffle = false}
-	chosen := app.shuffle ? reorder_play_queue(app.play_queue[:], index, true) : index
+	start := -1
+	for item, at in app.play_queue {
+		if item.source_row == index + 1 {start = at; break}
+	}
+	if start < 0 && index == 0 && len(app.play_queue) > 0 {start = 0}
+	if start < 0 {return false}
+	chosen := app.shuffle ? reorder_play_queue(app.play_queue[:], start, true) : start
 	return app_select_play_item(app, chosen)
+}
+
+// Merge newly loaded sparse detail pages into the active playback queue in
+// true playlist order without shifting the currently playing song or manual queue.
+sync_play_queue_rows :: proc(app: ^App, detail: ^library.Detail) -> bool {
+	seen := make(map[int]struct{}, len(app.play_queue), context.temp_allocator)
+	next_order := 0
+	for item in app.play_queue {
+		next_order = max(next_order, item.order + 1)
+		if !item.queued && item.source_row > 0 {seen[item.source_row] = {}}
+	}
+	batch := make([dynamic]Play_Item, 0, library.DETAIL_PAGE_SIZE, context.temp_allocator)
+	added := false
+	flush := proc(app: ^App, batch: ^[dynamic]Play_Item, next_order: ^int) {
+		if len(batch^) == 0 {return}
+		if app.shuffle {
+			for &item in batch^ {item.order = next_order^; next_order^ += 1}
+			append(&app.play_queue, ..batch^[:])
+		} else {
+			first_row := batch^[0].source_row
+			at := len(app.play_queue)
+			for existing, i in app.play_queue {
+				if !existing.queued && existing.source_row > first_row {at = i; break}
+			}
+			// Never split a manual FIFO queue run right after the current song.
+			if app.play_index >= 0 && at == app.play_index + 1 {
+				for at < len(app.play_queue) && app.play_queue[at].queued {at += 1}
+			}
+			base := next_order^
+			if at < len(app.play_queue) {
+				base = app.play_queue[at].order
+				for &existing in app.play_queue {
+					if existing.order >= base {existing.order += len(batch^)}
+				}
+			}
+			next_order^ += len(batch^)
+			for &item, i in batch^ {item.order = base + i}
+			inject_at(&app.play_queue, at, ..batch^[:])
+			if at <= app.play_index {app.play_index += len(batch^)}
+		}
+		app.queue_rows += len(batch^)
+		clear(batch)
+	}
+	for row, row_index in detail.rows {
+		slot := row_index + 1
+		if row.uri == "" || slot in seen {
+			flush(app, &batch, &next_order)
+			continue
+		}
+		append(&batch, clone_play_item(row, 0, detail.image_small, source_row = slot))
+		added = true
+	}
+	flush(app, &batch, &next_order)
+	if added {stamp_queue_album(&app.play_queue, detail)}
+	app.queue_version = detail.rows_version
+	return added
 }
 
 // The footer's single artist link: the first artist with a page. Search
@@ -355,21 +445,6 @@ stamp_queue_album :: proc(items: ^[dynamic]Play_Item, detail: ^library.Detail) {
 stamp_play_queue :: proc(queue_uri: ^string, generation: ^uint, detail: library.Detail) {
 	replace_string(queue_uri, detail_card_uri(detail))
 	generation^ = detail.generation
-}
-
-// A playing detail keeps paging in after playback starts. Rows only ever
-// append, so the live queue grows in place and the current index holds.
-append_play_queue_tail :: proc(
-	items: ^[dynamic]Play_Item,
-	rows: []library.Track_Row,
-	fallback_cover: string = "",
-) {
-	next_order := 0
-	for item in items^ {next_order = max(next_order, item.order + 1)}
-	for row in rows {
-		append(items, clone_play_item(row, next_order, fallback_cover))
-		next_order += 1
-	}
 }
 
 // Stable ordinals distinguish repeated tracks and restore the original order.
