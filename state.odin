@@ -77,10 +77,10 @@ free_state :: proc(app_state: ^State) {
 	app_state^ = {}
 }
 
-// Card order per library tab. Default uses save dates where available,
-// otherwise source order. Recently played uses local play history.
+// Card order per library tab. Default keeps Spotify's library order.
+// Recently played uses local play history.
 Sort :: enum {
-	Default, // recently added first where dates are available
+	Default, // Spotify's library order
 	Played, // recently played first; unplayed last
 }
 

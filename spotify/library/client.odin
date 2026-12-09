@@ -1027,7 +1027,6 @@ insert_saved_entry :: proc(page: ^Page, entry: Entry) {
 	entry := entry
 	page.local_order -= 1
 	entry.library_order = page.local_order
-	entry.added_at = time.to_unix_seconds(time.now())
 	entry.saved = true
 	inject_at(&page.items, 0, entry)
 	page.total += 1

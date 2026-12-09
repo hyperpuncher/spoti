@@ -11,7 +11,6 @@ import "core:hash"
 import "core:mem/virtual"
 import "core:net"
 import "core:strings"
-import "core:time"
 
 Kind :: enum {
 	Playlists,
@@ -29,7 +28,6 @@ Entry :: struct {
 	year:          string, // album release year, e.g. "2024"
 	saved:         bool, // came from a library tab, so membership needs no check
 	library_order: int, // original index order; negative for new local saves
-	added_at:      i64, // Unix seconds; zero if not reported
 	explicit:      bool, // track entries only
 	duration_ms:   int, // track entries only
 	total:         int, // track count where Spotify reports one
@@ -164,8 +162,7 @@ Playlist_Item :: struct {
 }
 
 Saved_Album :: struct {
-	added_at: string,
-	album:    Album_Ref,
+	album: Album_Ref,
 }
 
 Artist_Cursor :: struct {
@@ -278,14 +275,7 @@ track_available :: proc(track: Track_Ref) -> bool {
 // Saved-item wrappers and direct search/rootlist objects share one card builder.
 append_entry :: proc(items: ^[dynamic]Entry, row: $T, allocator: runtime.Allocator) {
 	when T == Saved_Album {
-		index := len(items^)
 		append_entry(items, row.album, allocator)
-		if len(items^) > index && row.added_at != "" {
-			added, consumed := time.rfc3339_to_time_utc(row.added_at)
-			if consumed == len(row.added_at) {
-				items^[index].added_at = max(0, time.to_unix_seconds(added))
-			}
-		}
 	} else when T == Saved_Track {
 		append_entry(items, row.track, allocator)
 	} else when T == Playlist_Ref {

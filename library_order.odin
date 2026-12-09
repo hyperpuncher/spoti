@@ -1,5 +1,5 @@
 // Library card ordering: the user's pins lead, then cards played most recently,
-// then save dates when available and Spotify's order as a fallback.
+// then Spotify's library order.
 package main
 
 import "core:slice"
@@ -11,11 +11,10 @@ Rated_Entry :: struct {
 	pin_rank:    int,
 	recent_rank: int,
 	source_rank: int,
-	added_at:    i64,
 }
 
 // Order pins first, then optional play history. Break ties with the
-// save date and original order, not the order left behind by the previous sort.
+// original library order so paginated loads always append cleanly.
 sort_library_page :: proc(page: ^library.Page, kind: library.Kind, app_state: ^State) {
 	if len(page.items) < 2 {return}
 	rated := make([]Rated_Entry, len(page.items), context.temp_allocator)
@@ -24,14 +23,12 @@ sort_library_page :: proc(page: ^library.Page, kind: library.Kind, app_state: ^S
 			index       = index,
 			pin_rank    = state_rank(app_state.pinned, entry.uri),
 			source_rank = entry.library_order,
-			added_at    = entry.added_at,
 			recent_rank = app_state.sort[kind] == .Played ? state_rank(app_state.recent, entry.uri) : max(int),
 		}
 	}
 	less :: proc(a, b: Rated_Entry) -> bool {
 		if a.pin_rank != b.pin_rank {return a.pin_rank < b.pin_rank}
 		if a.recent_rank != b.recent_rank {return a.recent_rank < b.recent_rank}
-		if a.added_at != b.added_at {return a.added_at > b.added_at}
 		return a.source_rank < b.source_rank
 	}
 	if slice.is_sorted_by(rated, less) {return}

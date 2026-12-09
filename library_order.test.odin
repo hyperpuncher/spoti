@@ -4,25 +4,25 @@ import "core:testing"
 import library "spotify/library"
 
 @(test)
-recently_added_sorts_saved_albums_by_timestamp_across_pages :: proc(t: ^testing.T) {
+saved_album_pages_keep_spotify_order_across_pagination :: proc(t: ^testing.T) {
 	client: library.Client
 	page := &client.pages[.Albums]
 	defer library.free_page(page)
 	app_state: State
 	for body in ([]string{`{"total":5,"offset":0,"next":"more","items":[
-			{"added_at":"2026-11-20T12:34:31Z","album":{"name":"Roll N' Rock","uri":"spotify:album:roll"}},
-			{"added_at":"2026-11-21T06:45:25Z","album":{"name":"Only 1","uri":"spotify:album:only"}},
-			{"album":{"name":"No date","uri":"spotify:album:unknown"}}
+			{"added_at":"2026-11-20T12:34:31Z","album":{"name":"Recent","uri":"spotify:album:recent"}},
+			{"added_at":"2016-06-21T18:41:22Z","album":{"name":"Bumped Old","uri":"spotify:album:old"}},
+			{"added_at":"2026-10-23T11:31:20Z","album":{"name":"Page 1 Tail","uri":"spotify:album:tail"}}
 		]}`, `{"total":5,"offset":3,"items":[
-			{"added_at":"2026-11-21T10:42:06Z","album":{"name":"Hawsâ","uri":"spotify:album:hawsa"}},
-			{"added_at":"2026-11-21T06:45:25Z","album":{"name":"Same save time","uri":"spotify:album:tied"}}
+			{"added_at":"2026-09-11T06:57:33Z","album":{"name":"Page 2 First","uri":"spotify:album:p2a"}},
+			{"added_at":"2026-08-17T12:01:29Z","album":{"name":"Page 2 Second","uri":"spotify:album:p2b"}}
 		]}`}) {
 		incoming, ok := library.parse_index(transmute([]u8)body, .Albums)
 		if !testing.expect(t, ok) {return}
 		library.apply(&client, {kind = .Index, list = .Albums, page = incoming, ok = true})
 		sort_library_pages(&client, &app_state, false)
 	}
-	want := []string{"Hawsâ", "Only 1", "Same save time", "Roll N' Rock", "No date"}
+	want := []string{"Recent", "Bumped Old", "Page 1 Tail", "Page 2 First", "Page 2 Second"}
 	if !testing.expect_value(t, len(page.items), len(want)) {return}
 	for name, index in want {testing.expect_value(t, page.items[index].name, name)}
 }
