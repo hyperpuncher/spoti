@@ -103,7 +103,7 @@ sidebar_target_width :: proc(
 ) -> f32 {
 	clamped := clamp(saved_width, SIDEBAR_MIN, sidebar_max_width(viewport_width, d))
 	if pane_open {return clamped}
-	margin := queue_open ? f32(QUEUE_WIDTH) : f32(SIDEBAR_EXPANDED_GAP)
+	margin := f32(SIDEBAR_EXPANDED_GAP) + (queue_open ? f32(QUEUE_WIDTH) : 0)
 	return max(clamped, viewport_width / max(d, 1) - margin)
 }
 
@@ -1241,21 +1241,24 @@ layout :: proc(
 				dt,
 				view.drag_active ? view.drop_target : -1,
 			)
-			handle_width := pane_open && viewport_width - sidebar_px >= 6 * d ? 6 * d : 0
-			if handle_width > 0 {
-				_ = hover(clay.ID("sidebar_handle"), .Resize)
-				if clay.UI(clay.ID("sidebar_handle"))(
-				{
-					layout = {
-						sizing = {
-							width = clay.SizingFixed(handle_width),
-							height = clay.SizingGrow(),
-						},
-					},
-				},
-				) {}
+			gap_width: f32
+			if pane_open {
+				if viewport_width - sidebar_px >= 6 * d {gap_width = 6 * d}
+			} else if view.queue_open {
+				gap_width = min(SIDEBAR_EXPANDED_GAP * d, max(0, viewport_width - sidebar_px))
 			}
-			right_width := max(0, viewport_width - sidebar_px - handle_width)
+			if gap_width > 0 {
+				gap_decl := clay.ElementDeclaration {
+					layout = {
+						sizing = {width = clay.SizingFixed(gap_width), height = clay.SizingGrow()},
+					},
+				}
+				if pane_open {
+					_ = hover(clay.ID("sidebar_handle"), .Resize)
+					if clay.UI(clay.ID("sidebar_handle"))(gap_decl) {}
+				} else if clay.UI()(gap_decl) {}
+			}
+			right_width := max(0, viewport_width - sidebar_px - gap_width)
 			queue_width := pane_queue_width(right_width, d, pane_open, view.queue_open)
 			detail_width := max(0, right_width - queue_width)
 			if pane_open && detail_width > 0 {

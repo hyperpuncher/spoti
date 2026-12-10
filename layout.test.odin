@@ -856,7 +856,7 @@ full_width_library_expands_and_eases_to_sidebar_on_selection :: proc(t: ^testing
 	testing.expect_value(
 		t,
 		sidebar_target_width(DEFAULT_SIDEBAR_WIDTH, 1280, 1, false, true),
-		f32(1280 - QUEUE_WIDTH),
+		f32(1280 - QUEUE_WIDTH - SIDEBAR_EXPANDED_GAP),
 	)
 	// Wide saved sidebar clamps to half the viewport on smaller screens.
 	testing.expect_value(t, sidebar_target_width(1100, 1280, 1, true, false), f32(640))
