@@ -226,9 +226,9 @@ open_dashboard :: proc() {
 	_ = sdl.OpenURL(c_url)
 }
 
-// Validate the pasted app key and store it in the system keyring. The
-// library worker starts on the next frame; a bad key or an unavailable
-// keyring stays on the setup screen with an error line.
+// Validate the pasted app key, store it in the system keyring, and start
+// the library worker. A bad key or unavailable keyring keeps the setup screen
+// open with an error line.
 submit_setup :: proc(app: ^App) {
 	id := strings.trim_space(app.input)
 	if !library.valid_client_id(id) {
@@ -243,6 +243,7 @@ submit_setup :: proc(app: ^App) {
 	ui.editor_set_text(&app.editor, "")
 	app.input_active = false
 	_ = sdl.StopTextInput(app.state.window)
+	_ = library.restart(&app.library_client)
 }
 
 // Search accepts any text except control characters. Track links are
@@ -908,7 +909,7 @@ app_library :: proc(app: ^App, frame: ^Frame) {
 		thread.destroy(app.preload_worker)
 		app.preload_worker = nil
 	}
-	if app.library_client.worker == nil {
+	if app.library_client.worker == nil && app.library_client.state == .Idle {
 		_ = library.start(&app.library_client)
 	}
 	was_ready := app.library_client.state == .Ready

@@ -1597,7 +1597,7 @@ stop_workers :: proc(client: ^Client) {
 // Retry a failed browser approval. The worker has already exited, so its
 // channels are dropped and a fresh worker starts like it does at launch.
 restart :: proc(client: ^Client) -> bool {
-	if client.state != .Sign_In_Failed {return false}
+	if client.state != .Sign_In_Failed && client.state != .Missing_Client_ID {return false}
 	stop_workers(client)
 	return start(client)
 }
