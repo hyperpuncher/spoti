@@ -25,6 +25,8 @@ Textures :: struct {
 	requested:                map[u64]Cover_Request_State,
 	icon_colors:              [Icon_Tint]sdl.Color,
 	icon_size:                int,
+	app_icon:                 u64,
+	app_icon_size:            int,
 	cover_bytes:              int,
 	cover_frame:              u64,
 	fade_top:                 u64,
@@ -218,7 +220,16 @@ render :: proc(
 				_ = sdl.SetTextureColorMod(texture, color.r, color.g, color.b)
 			}
 			area := sdl.FRect{box.x, box.y, box.width, box.height}
-			if color != nil {area = icon_rect(box)}
+			if color != nil {
+				area = icon_rect(box)
+			} else if key == textures.app_icon && key != 0 {
+				area = {
+					math.round(box.x),
+					math.round(box.y),
+					math.round(box.width),
+					math.round(box.height),
+				}
+			}
 			ui.draw_texture(state, texture, area, crop = banner)
 			if banner {
 				ui.mask_top_corners(
@@ -313,4 +324,9 @@ icon_element :: proc(textures: ^Textures, name: string, tint: Icon_Tint, size: f
 	key := icon_key(name)
 	if textures.by_key[key] == nil {return}
 	image_element(key, size, &textures.icon_colors[tint])
+}
+
+app_logo_element :: proc(textures: ^Textures, size: f32) {
+	if textures.app_icon == 0 || textures.by_key[textures.app_icon] == nil {return}
+	image_element(textures.app_icon, size)
 }

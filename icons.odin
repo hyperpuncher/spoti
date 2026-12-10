@@ -8,6 +8,7 @@ import artwork "spotify/artwork"
 import library "spotify/library"
 import ui "ui"
 import sdl "vendor:sdl3"
+import stbi "vendor:stb/image"
 
 Icon_Tint :: enum {
 	White,
@@ -20,6 +21,7 @@ Icon_Tint :: enum {
 
 ICON_SIZE :: 48 // Keep the existing resolution through 2x display scale.
 ICON_MAX_LOGICAL_SIZE :: 24
+APP_LOGO_SIZE :: 48
 
 ICON_NAMES :: []string {
 	"bell",
@@ -88,23 +90,63 @@ icon_key :: proc(name: string) -> u64 {
 	return library.url_key(name)
 }
 
-load_app_icon :: proc(state: ^ui.State) {
+decode_app_icon :: proc() -> (image: artwork.Image, ok: bool) {
 	path, found := ui.asset_path("app/icon.png")
 	if !found {return}
 	defer delete(path)
 	encoded, err := os.read_entire_file_from_path(path, context.allocator)
 	if err != nil {return}
 	defer delete(encoded)
-	image, decoded := artwork.decode(encoded)
+	return artwork.decode(encoded)
+}
+
+load_app_icon :: proc(state: ^ui.State) {
+	image, decoded := decode_app_icon()
 	if !decoded {return}
 	defer artwork.free_image(&image)
 	// Wayland compositors without the icon protocol use the desktop entry.
 	_ = sdl.SetWindowIcon(state.window, image)
 }
 
+// Resize 1024 px app artwork in sRGB with alpha weighting to exact display pixels.
+load_app_logo :: proc(state: ^ui.State, textures: ^Textures) {
+	size := max(1, int(math.round(APP_LOGO_SIZE * ui.scale(state))))
+	if textures.app_icon_size == size && textures.app_icon != 0 {return}
+	image, decoded := decode_app_icon()
+	if !decoded {return}
+	defer artwork.free_image(&image)
+	if !sdl.LockSurface(image) {return}
+	pixels := make([]u8, size * size * 4)
+	defer delete(pixels)
+	resized := stbi.resize_uint8_srgb(
+		([^]u8)(image.pixels),
+		i64(image.w),
+		i64(image.h),
+		i64(image.pitch),
+		raw_data(pixels),
+		i64(size),
+		i64(size),
+		0,
+		.RGBA,
+	)
+	sdl.UnlockSurface(image)
+	if resized == nil {return}
+	texture := ui.create_texture(state, pixels, size, size)
+	if texture == nil {return}
+	if old := textures.by_key[textures.app_icon]; old != nil {
+		sdl.DestroyTexture(old)
+		delete_key(&textures.by_key, textures.app_icon)
+	}
+	key := u64(uintptr(texture))
+	textures.by_key[key] = texture
+	textures.app_icon = key
+	textures.app_icon_size = size
+}
+
 // The artwork package is the only image decoder in the tree, so icons go
 // through the same decode path as covers.
 load_icons :: proc(state: ^ui.State, textures: ^Textures) {
+	load_app_logo(state, textures)
 	size := max(ICON_SIZE, int(math.ceil(ICON_MAX_LOGICAL_SIZE * ui.scale(state))))
 	if textures.icon_size == size {return}
 	textures.icon_size = size

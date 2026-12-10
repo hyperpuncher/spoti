@@ -899,7 +899,8 @@ sign_in_screen :: proc(state: library.State, view: View, textures: ^Textures, d:
 				button_id, button_label = "library_retry", "Try again"
 			case .Idle, .Loading, .Ready, .Missing_Client_ID, .Failed:
 			}
-			clay.Text(title, {fontSize = 28, textColor = theme.text})
+			app_logo_element(textures, APP_LOGO_SIZE * d)
+			clay.Text(title, {fontId = 2, fontSize = 26, textColor = theme.text})
 			clay.Text(line, {fontSize = 14, textColor = theme.muted})
 			if len(button_id) > 0 {
 				sign_in_button(button_id, button_label, d)
@@ -933,16 +934,16 @@ setup_step :: proc(
 		if clay.UI()(
 		{
 			layout = {
-				sizing = {width = clay.SizingFixed(26 * d), height = clay.SizingFixed(26 * d)},
+				sizing = {width = clay.SizingFixed(24 * d), height = clay.SizingFixed(24 * d)},
 				childAlignment = {x = .Center, y = .Center},
 			},
-			backgroundColor = theme.bg,
-			cornerRadius = clay.CornerRadiusAll(13 * d),
+			backgroundColor = {theme.green.r, theme.green.g, theme.green.b, 42},
+			cornerRadius = clay.CornerRadiusAll(12 * d),
 		},
 		) {
 			clay.Text(
 				number,
-				{fontId = 1, fontSize = 13, textColor = theme.muted, userData = &LABEL_INK_BOUNDS},
+				{fontId = 3, fontSize = 12, textColor = theme.green, userData = &LABEL_INK_BOUNDS},
 			)
 		}
 		if clay.UI()(
@@ -960,13 +961,31 @@ setup_step :: proc(
 			}
 			switch kind {
 			case .Dashboard:
-				sign_in_button("setup_dashboard", "Open dashboard", d)
+				hovered := hover(clay.ID("setup_dashboard"))
+				if clay.UI(clay.ID("setup_dashboard"))(
+				{
+					layout = {
+						sizing = {width = clay.SizingFit(), height = clay.SizingFixed(36 * d)},
+						padding = {left = u16(14 * d), right = u16(14 * d)},
+						childAlignment = {x = .Center, y = .Center},
+						childGap = u16(7 * d),
+					},
+					backgroundColor = hovered ? theme.hover : theme.card,
+					cornerRadius = clay.CornerRadiusAll(18 * d),
+				},
+				) {
+					clay.Text(
+						"Open Spotify Dashboard",
+						{fontId = 3, fontSize = 13, textColor = theme.text, wrapMode = .None},
+					)
+					icon_element(textures, "external-link", hovered ? .White : .Muted, 14 * d)
+				}
 			case .Redirect:
 				hovered := hover(clay.ID("setup_redirect"))
 				if clay.UI(clay.ID("setup_redirect"))(
 				{
 					layout = {
-						sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(42 * d)},
+						sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(40 * d)},
 						padding = {left = u16(14 * d), right = u16(14 * d)},
 						childAlignment = {y = .Center},
 						childGap = u16(8 * d),
@@ -1036,38 +1055,57 @@ setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 	{
 		layout = {
 			layoutDirection = .TopToBottom,
-			sizing = {width = clay.SizingGrow({max = 560 * d})},
-			padding = clay.PaddingAll(u16(32 * d)),
-			childGap = u16(24 * d),
+			sizing = {width = clay.SizingGrow({max = 500 * d})},
+			padding = clay.PaddingAll(u16(28 * d)),
+			childGap = u16(22 * d),
 		},
 		backgroundColor = theme.panel,
 		cornerRadius = clay.CornerRadiusAll(18 * d),
 	},
 	) {
-		if clay.UI()({layout = {layoutDirection = .TopToBottom, childGap = u16(6 * d)}}) {
-			clay.Text(
-				"Connect your Spotify app",
-				{fontId = 2, fontSize = 28, textColor = theme.text},
-			)
-			clay.Text(
-				"Create a Spotify developer app and give spoti its Client ID.",
-				{fontSize = 14, textColor = theme.muted, wrapMode = .Words},
-			)
+		if clay.UI()(
+		{
+			layout = {
+				sizing = {width = clay.SizingGrow()},
+				childGap = u16(14 * d),
+				childAlignment = {y = .Center},
+			},
+		},
+		) {
+			app_logo_element(textures, APP_LOGO_SIZE * d)
+			if clay.UI()(
+			{
+				layout = {
+					layoutDirection = .TopToBottom,
+					sizing = {width = clay.SizingGrow()},
+					childGap = u16(2 * d),
+				},
+			},
+			) {
+				clay.Text(
+					"Connect your Spotify app",
+					{fontId = 2, fontSize = 22, textColor = theme.text},
+				)
+				clay.Text(
+					"Create a personal developer app and paste its Client ID.",
+					{fontSize = 13, textColor = theme.muted, wrapMode = .Words},
+				)
+			}
 		}
 		if clay.UI()(
 		{
 			layout = {
 				layoutDirection = .TopToBottom,
 				sizing = {width = clay.SizingGrow()},
-				childGap = u16(20 * d),
+				childGap = u16(18 * d),
 			},
 		},
 		) {
 			setup_step(
 				.Dashboard,
 				"1",
-				"Create a Spotify app with Web API",
-				"Name and description can be anything.\nUnder \"Which API/SDKs are you planning to use?\", select \"Web API\".",
+				"Create an app in Spotify Dashboard",
+				`Click "Create app". Name and description can be anything.`,
 				view,
 				textures,
 				d,
@@ -1075,8 +1113,8 @@ setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 			setup_step(
 				.Redirect,
 				"2",
-				"Add the redirect URI",
-				`Add this exact URI under "Redirect URIs" in the app settings.`,
+				"Add Redirect URI and save",
+				`Paste under "Redirect URIs", click Add, accept the terms, and Save.`,
 				view,
 				textures,
 				d,
@@ -1085,7 +1123,7 @@ setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 				.Client_ID,
 				"3",
 				"Paste the Client ID",
-				`Open your new app, copy "Client ID", and paste it here.`,
+				`Open your new app and copy its "Client ID" here.`,
 				view,
 				textures,
 				d,
