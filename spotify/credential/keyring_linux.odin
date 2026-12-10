@@ -6,6 +6,7 @@ package credential
 import c "core:c/libc"
 import "core:crypto"
 import "core:strings"
+import "core:sync"
 
 foreign import secret "system:secret-1"
 foreign import glib "system:glib-2.0"
@@ -13,7 +14,6 @@ foreign import glib "system:glib-2.0"
 @(default_calling_convention = "c", link_prefix = "secret_")
 foreign secret {
 	schema_new :: proc(name: cstring, flags: c.int, #c_vararg args: ..any) -> rawptr ---
-	schema_unref :: proc(schema: rawptr) ---
 	password_lookup_sync :: proc(schema, cancellable: rawptr, error: ^^G_Error, #c_vararg args: ..any) -> cstring ---
 	password_store_sync :: proc(schema: rawptr, collection, label, password: cstring, cancellable: rawptr, error: ^^G_Error, #c_vararg args: ..any) -> c.int ---
 	password_clear_sync :: proc(schema, cancellable: rawptr, error: ^^G_Error, #c_vararg args: ..any) -> c.int ---
@@ -31,14 +31,23 @@ G_Error :: struct {
 	message: cstring,
 }
 
-new_schema :: proc() -> rawptr {
-	return schema_new(SERVICE, 0, cstring("slot"), c.int(0), cstring(nil))
+// libsecret enum GType getters (e.g. secret_schema_attribute_type_get_type)
+// are not thread-safe on first call; concurrent startup lookups otherwise
+// poison the static GType to 0 and break every later keyring call.
+keyring_mutex: sync.Mutex
+cached_schema: rawptr
+
+schema_handle :: proc() -> rawptr {
+	if cached_schema == nil {
+		cached_schema = schema_new(SERVICE, 0, cstring("slot"), c.int(0), cstring(nil))
+	}
+	return cached_schema
 }
 
 load :: proc(slot: Slot = .Playback) -> (token: string, found: bool) {
-	schema := new_schema()
+	sync.guard(&keyring_mutex)
+	schema := schema_handle()
 	if schema == nil {return "", false}
-	defer schema_unref(schema)
 	failure: ^G_Error
 	ptr := password_lookup_sync(
 		schema,
@@ -58,9 +67,9 @@ load :: proc(slot: Slot = .Playback) -> (token: string, found: bool) {
 
 save :: proc(token: string, slot: Slot = .Playback) -> bool {
 	if len(token) == 0 || strings.contains(token, "\x00") {return false}
-	schema := new_schema()
+	sync.guard(&keyring_mutex)
+	schema := schema_handle()
 	if schema == nil {return false}
-	defer schema_unref(schema)
 	failure: ^G_Error
 	c_token := strings.clone_to_cstring(token)
 	defer {
@@ -84,9 +93,9 @@ save :: proc(token: string, slot: Slot = .Playback) -> bool {
 }
 
 clear :: proc(slot: Slot = .Playback) -> bool {
-	schema := new_schema()
+	sync.guard(&keyring_mutex)
+	schema := schema_handle()
 	if schema == nil {return false}
-	defer schema_unref(schema)
 	failure: ^G_Error
 	ok := password_clear_sync(
 		schema,
