@@ -21,6 +21,8 @@ Menu_Item :: enum {
 	Pick_Sort,
 	Add_To_Playlist,
 	Remove_From_Playlist,
+	Sign_Out,
+	Change_Client_ID,
 }
 
 Menu_Entry :: struct {
@@ -210,6 +212,15 @@ open_release_menu :: proc(menu: ^Context_Menu, point: sdl.FPoint, uri: string, s
 			{.Open_In_Spotify, "Open in Spotify"},
 		},
 	)
+}
+
+open_account_menu :: proc(menu: ^Context_Menu, anchor: clay.BoundingBox, d: f32) {
+	open_context_menu(
+		menu,
+		{anchor.x, anchor.y + anchor.height + 4 * d},
+		target = clay.ID("toolbar_account"),
+	)
+	set_menu(menu, []Menu_Entry{{.Sign_Out, "Sign out"}, {.Change_Client_ID, "Change Client ID"}})
 }
 
 // Library sort picker for a tab. The current sort carries a check; the tab

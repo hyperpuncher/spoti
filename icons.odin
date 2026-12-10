@@ -52,6 +52,7 @@ ICON_NAMES :: []string {
 	"command",
 	"external-link",
 	"radio",
+	"user",
 }
 
 // Tint lives in the texture color mod, not the pixels, so a theme switch

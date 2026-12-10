@@ -41,7 +41,7 @@ header_dragging_keeps_window_controls_and_toolbar_clickable :: proc(t: ^testing.
 			header_can_drag({40 * d, 20 * d}, d, right_controls),
 			"empty left header must drag on Windows",
 		)
-		for id in ([]string{"toolbar_back", "toolbar_forward", "track_input", "toolbar_releases"}) {
+		for id in ([]string{"toolbar_back", "toolbar_forward", "track_input", "toolbar_releases", "toolbar_account"}) {
 			data := clay.GetElementData(clay.ID(id))
 			if !testing.expect(t, data.found) {continue}
 			box := data.boundingBox

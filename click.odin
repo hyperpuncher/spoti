@@ -153,6 +153,10 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 							remove = true,
 						)
 					}
+				case .Sign_Out:
+					app_sign_out(app, reset_client_id = false)
+				case .Change_Client_ID:
+					app_sign_out(app, reset_client_id = true)
 				}
 				break
 			}
@@ -174,6 +178,9 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				frame.track_selected = app_select_play_item(app, index)
 				app.pending_redraw = true
 			}
+		} else if hit("toolbar_account", frame.mouse_click) {
+			anchor := clay.GetElementData(clay.ID("toolbar_account")).boundingBox
+			open_account_menu(&app.menu, anchor, frame.density)
 		} else if hit("toolbar_releases", frame.mouse_click) {
 			if !app.library_client.release_feed.open {nav_save_scroll(&app.nav, detail_scroll_y())}
 			was_open := app.library_client.release_feed.open
@@ -267,6 +274,8 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			_ = open_prompt_url(.Library)
 		} else if hit("library_retry", frame.mouse_click) {
 			if library.restart(&app.library_client) {frame.redraw = true}
+		} else if hit("setup_change_client_id", frame.mouse_click) {
+			app_sign_out(app, reset_client_id = true)
 		} else if hit("detail_retry", frame.mouse_click) {
 			detail := &app.library_client.detail
 			if library.open_detail(

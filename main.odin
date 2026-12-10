@@ -88,7 +88,7 @@ header_can_drag :: proc(point: sdl.FPoint, d: f32, controls: sdl.FRect) -> bool 
 	   point.x < controls.x + controls.w &&
 	   point.y >= controls.y &&
 	   point.y < controls.y + controls.h {return false}
-	for id in ([]string{"toolbar_back", "toolbar_forward", "track_input", "toolbar_releases"}) {
+	for id in ([]string{"toolbar_back", "toolbar_forward", "track_input", "toolbar_releases", "toolbar_account"}) {
 		if hit(id, point) {return false}
 	}
 	return true
@@ -244,6 +244,66 @@ submit_setup :: proc(app: ^App) {
 	app.input_active = false
 	_ = sdl.StopTextInput(app.state.window)
 	_ = library.restart(&app.library_client)
+}
+
+clear_credentials :: proc(reset_client_id: bool) -> bool {
+	playback := credential.clear(.Playback)
+	lib := credential.clear(.Library)
+	client := reset_client_id ? credential.clear(.Library_Client) : false
+	return playback || lib || client
+}
+
+stop_playback_workers :: proc(app: ^App) {
+	if app.worker != nil {
+		release_worker(app.worker, app.queue, &app.cancel)
+		app.worker = nil
+		app.queue = {}
+	}
+	if app.preload_worker != nil {
+		sync.atomic_store(&app.preload_work.cancel, true)
+		thread.destroy(app.preload_worker)
+		app.preload_worker = nil
+	}
+	clear_preload(&app.preload_work)
+	replace_string(&app.preload_attempted, "")
+	clear_play_source(&app.play_source)
+	clear_next_track(&app.next_track)
+	clear_upcoming(app)
+	clear_audio_stream(&app.stream)
+}
+
+// Clear saved Spotify session tokens (and optionally the Client ID), stop
+// playback and workers, and return cleanly to the sign-in or setup screen.
+app_sign_out :: proc(app: ^App, reset_client_id: bool) {
+	stop_playback_workers(app)
+	library.stop(&app.library_client)
+	connect.stop(&app.connect_client)
+	connect.free_snapshot(&app.connect_snapshot)
+	session.clear_authorization()
+	prompt_arrived(.Library, "")
+	prompt_arrived(.Playback, "")
+	_ = clear_credentials(reset_client_id)
+	library.cache_prune("api", 0)
+	free_context_menu(&app.menu)
+	nav_free_all(&app.nav)
+	free_play_queue(&app.play_queue)
+	app.play_index = -1
+	app.stage = .Idle
+	app.remote_control, app.device_open, app.queue_open = false, false, false
+	app.search_mode, app.input_active, app.restore_pending = false, false, false
+	app.library_prompt_shown, app.playback_prompt_opened = false, false
+	ui.editor_set_text(&app.editor, "")
+	_ = sdl.StopTextInput(app.state.window)
+	for field in ([]^string{&app.setup_error, &app.toast, &app.title, &app.artist, &app.player_cover, &app.displayed_cover, &app.footer_uri, &app.selected}) {
+		replace_string(field, "")
+	}
+	_ = connect.start(
+		&app.connect_client,
+		app.app_state.connect_device,
+		WAKE_EVENT != 0 ? wake_app : nil,
+	)
+	_ = library.start(&app.library_client)
+	app.pending_redraw = true
 }
 
 // Search accepts any text except control characters. Track links are
@@ -635,9 +695,29 @@ Frame :: struct {
 }
 
 main :: proc() {
-	verbose := false
+	verbose, do_logout, do_reset := false, false, false
 	for arg in os.args[1:] {
-		if arg == "-v" || arg == "--verbose" {verbose = true}
+		switch arg {
+		case "-v", "--verbose":
+			verbose = true
+		case "--logout":
+			do_logout = true
+		case "--reset":
+			do_reset = true
+		case "-h", "--help":
+			fmt.println("usage: spoti [-v|--verbose] [--logout] [--reset] [-h|--help]")
+			return
+		}
+	}
+	if do_logout || do_reset {
+		if clear_credentials(do_reset) {
+			fmt.println(
+				do_reset ? "cleared saved Spotify sign-in and Client ID" : "cleared saved Spotify sign-in",
+			)
+		} else {
+			fmt.eprintln("no saved credentials removed; unlock your system keyring and try again")
+		}
+		return
 	}
 	diagnostic.init(verbose)
 	diagnostic.write("application starting")
@@ -722,17 +802,7 @@ main :: proc() {
 	app.restore_pending = len(app.app_state.last_collection) > 0
 	app.button_anims = make(map[u32]Button_Fx)
 	defer {
-		if app.worker != nil {release_worker(app.worker, app.queue, &app.cancel)}
-		if app.preload_worker != nil {
-			sync.atomic_store(&app.preload_work.cancel, true)
-			thread.destroy(app.preload_worker)
-		}
-		clear_preload(&app.preload_work)
-		delete(app.preload_attempted)
-		clear_play_source(&app.play_source)
-		clear_next_track(&app.next_track)
-		clear_upcoming(&app)
-		clear_audio_stream(&app.stream)
+		stop_playback_workers(&app)
 		library.stop(&app.library_client)
 		// A request can receive its retry deadline while the worker shuts down.
 		final_frame: Frame

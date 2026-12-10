@@ -434,6 +434,16 @@ top_bar :: proc(view: View, textures: ^Textures, fx: ^Button_Fx_Ctx, d: f32) {
 			icon_size = 20,
 			target_size = 40,
 		)
+		icon_button(
+			"toolbar_account",
+			"user",
+			menu_targets(view.menu, clay.ID("toolbar_account")) ? .White : .Muted,
+			textures,
+			fx,
+			d,
+			icon_size = 20,
+			target_size = 40,
+		)
 	}
 }
 
@@ -904,6 +914,23 @@ sign_in_screen :: proc(state: library.State, view: View, textures: ^Textures, d:
 			clay.Text(line, {fontSize = 14, textColor = theme.muted})
 			if len(button_id) > 0 {
 				sign_in_button(button_id, button_label, d)
+				hovered := hover(clay.ID("setup_change_client_id"))
+				if clay.UI(clay.ID("setup_change_client_id"))(
+				{
+					layout = {
+						sizing = {width = clay.SizingFit(), height = clay.SizingFixed(32 * d)},
+						padding = {left = u16(14 * d), right = u16(14 * d)},
+						childAlignment = {x = .Center, y = .Center},
+					},
+					backgroundColor = hovered ? theme.panel : clay.Color{},
+					cornerRadius = clay.CornerRadiusAll(16 * d),
+				},
+				) {
+					clay.Text(
+						"Change Client ID",
+						{fontSize = 13, textColor = hovered ? theme.text : theme.muted},
+					)
+				}
 			}
 		}
 	}
