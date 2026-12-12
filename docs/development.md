@@ -16,7 +16,6 @@ emoji, such as Noto Color Emoji on Linux. see
 | SDL3 | system package | `brew install sdl3` | official SDL dev bundle |
 | text | pango + Cairo | system CoreText + CoreGraphics | system DirectWrite + Direct2D |
 | libcurl | system package | `brew install curl` | included with Odin |
-| Vorbis decoder | included with Odin | included with Odin | included with Odin |
 | SDL3_image | system package | `brew install sdl3_image` | official SDL dev bundle |
 | credential store | libsecret | system Keychain | system Credential Manager |
 | MPRIS | libsystemd | not used | not used |
@@ -44,17 +43,17 @@ just check
 just test
 ```
 
-`just test` runs all 13 test suites in parallel. root and ui tests use one thread
+`just test` runs the test suites in parallel. root and ui tests use one thread
 because Clay and SDL keep process-global state.
 Odin memory tracking remains enabled. tests do not contact Spotify or start
-browser approval. run live backend probes separately, with explicit permission.
+browser approval.
 
 for address-sanitizer checks:
 
 ```sh
 odin test spotify/library -sanitize:address
 odin test spotify/session -sanitize:address
-odin test spotify/connect -sanitize:address
+odin test spotify/soloist -sanitize:address
 just test-ui-asan # instruments both the native C backend and Odin on Linux
 odin test . -define:ODIN_TEST_THREADS=1 -sanitize:address
 ```
@@ -109,7 +108,7 @@ not notarized; the cask does not bypass Gatekeeper.
 
 ## curl and linker flags
 
-Connect's Dealer socket uses libcurl's WebSocket API, which needs curl
+Soloist's local WebSocket control API (`ws://127.0.0.1:<port>`) uses libcurl's WebSocket API, which needs curl
 7.86 or newer with `ws`/`wss` support. check the protocol list with
 `curl --version` on Linux and macOS. the HTTP package uses Odin's
 `vendor:curl` bindings. Linux links the system library. macOS links Homebrew
@@ -150,6 +149,8 @@ shortcut. `space` toggles playback only when the text field is not active.
   see [Microsoft's custom-frame guide](https://learn.microsoft.com/windows/win32/dwm/customframe).
 - the first-run setup screen stores the personal Spotify Web API app ID
   in the system keyring; `WEB_CLIENT_ID` overrides it for headless use.
+- the local playback setup screen stores the Spotify Soloist API key in the
+  system keyring; `SPOTI_SOLOIST_KEY` overrides it for headless use.
 - `SPOTI_FONTS` overrides the font search directory.
 - `SPOTI_THEME` selects `light` or `dark`.
 - `SPOTI_DEBUG` shows the on-screen fps counter in release builds;
@@ -176,10 +177,3 @@ cp -R assets/icons assets/fonts assets/app "$HOME/.local/share/spoti/"
 install -Dm644 packaging/linux/app.spoti.desktop "$HOME/.local/share/applications/app.spoti.desktop"
 install -Dm644 assets/app/icon.svg "$HOME/.local/share/icons/hicolor/scalable/apps/app.spoti.svg"
 ```
-
-## live verification
-
-use backend-only probes when the protocol needs a live check. report
-status, counts, and boolean results, not account IDs or response bodies.
-do not open desktop probes or send playback commands without permission.
-see [Spotify setup and limits](spotify.md).

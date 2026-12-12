@@ -10,14 +10,17 @@ spoti requires Spotify Premium for local playback.
   then paste the 32-character client ID. spoti stores it in the operating
   system's credential store beside the sign-in grants. `WEB_CLIENT_ID`
   remains as an override for headless and development use.
-- streaming approval handles native playback, Connect, and session reads.
-  play a track locally to approve streaming on a new installation.
+- local playback uses [Spotify Soloist](https://github.com/spotify/soloist),
+  Spotify's official local playback runtime. paste your Soloist API key from
+  the Spotify Developer Dashboard once (or set `SPOTI_SOLOIST_KEY`), let spoti
+  download Soloist, and pair once by selecting `spoti` in Spotify Connect.
+  spoti renews Soloist's 90-day builds silently in the background when idle
+  and rolls back automatically if a new build crashes.
 
 refresh grants are stored in the operating system's credential store.
 on macOS, allow spoti to access its Keychain entries if the system asks.
 background native reads reuse saved streaming approval and never start a
-browser approval window. Connect and library startup wait for an existing
-grant operation rather than treat a busy grant as unavailable.
+browser approval window.
 
 ## Web API quotas
 
@@ -38,7 +41,7 @@ fresh library pages are reused for six hours. the profile cache stores only the
 account ID, not the full response. a successful library save or removal clears
 the affected first index page so the next load gets the confirmed state.
 a successful new browser approval clears API response caches so another
-account cannot reuse the old account ID or library pages. artwork, audio,
+account cannot reuse the old account ID or library pages. artwork,
 local history, and retry deadlines are kept. refreshing a saved grant keeps
 the response cache.
 Web API retry deadlines are saved across restarts. a long wait can still occur
@@ -102,34 +105,14 @@ this is an internal route. Spotify can replace its persisted-query hash.
 a rejected query remains a visible error rather than starting an artist
 scan. saving and opening albums still use the existing library operations.
 
-## Connect
+## Connect and audio quality
 
-spoti registers as a computer named `spoti` on the streaming account.
-another Spotify client can transfer playback to it and send playback and
-volume commands. spoti reports local state and stops local audio when another
-device takes playback. the device picker also controls other signed-in devices.
+Spotify Soloist registers as a Spotify Connect device named `spoti`. another
+Spotify client can transfer playback to it and send playback, queue, and volume
+commands. the device picker also transfers playback to and controls other
+signed-in devices.
 
-Dealer payloads can be plain or gzip-compressed after base64 decoding.
-state updates include shuffle, repeat, and a queue window of at most 80
-tracks, with its current index and revision. remote queue editing remains
-unsupported.
-
-current limits:
-
-- no local Zeroconf discovery or pairing;
-- no remote queue editing or complete transferred-context pagination;
-- a transferred queue contains at most 80 tracks;
-- episodes are not supported;
-- remote state polling is not a complete remote queue or metadata mirror.
-
-## verification
-
-live backend checks confirmed registration, the connection heartbeat, and
-native library coverage. the actual library request and page merge returned
-116 playlists for the tested account, including Release Radar. its header,
-cover, and first, middle, and final track windows were also checked.
-phone-to-spoti audio transfer was confirmed in a live user test. user tests
-also confirmed remote playback controls and the phone's shuffle indicator.
-
-these checks do not guarantee access to every Spotify resource. report a
-server refusal rather than show an unsupported operation as successful.
+Soloist defaults to **Very high (320 kbps)** with **Normal (-14 LUFS)**
+linear-gain loudness normalization (no dynamic limiter). **Lossless
+(up to 24-bit/44.1 kHz FLAC)** can be enabled in **Playback settings** from
+the account menu and is persisted in `state.json`.

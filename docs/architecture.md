@@ -1,22 +1,21 @@
 # architecture and decisions
 
-spoti is a native Odin application. SDL3 provides windows, events, rendering,
-and audio output. Clay provides layout. Linux uses native Wayland; macOS and
-Windows use SDL's platform support. there is no Rust helper or librespot
-runtime dependency. librespot and Spotifast are protocol references.
+spoti is a native Odin application. SDL3 provides windows, events, and
+rendering. Clay provides layout. Linux uses native Wayland; macOS and
+Windows use SDL's platform support. local audio playback and Spotify Connect
+are handled by Spotify's official [Soloist](https://github.com/spotify/soloist)
+runtime, managed as a child process over its local WebSocket API.
 
 ## thread boundaries
 
 | component | responsibility |
 | --- | --- |
-| UI thread | events, navigation, layout, texture upload, playback decisions |
+| UI thread | events, navigation, layout, texture upload, playback commands |
 | library worker | account data, native playlist reads, search, confirmed writes |
 | cover worker | artwork requests and image decoding |
-| playback and preload workers | authorization, audio resolution and decoding |
-| Connect worker | Dealer connection, registration, incoming commands, state publication |
-| AP keep-alive worker | idle connection maintenance |
+| Soloist worker | binary download, silent 90-day renewal, child process lifecycle, local WebSocket control |
 
-network requests, cover decoding, and playback decoding stay off the UI
+network requests, cover decoding, and Soloist management stay off the UI
 thread. each network worker owns its reusable curl handle. workers exchange
 bounded messages with the UI rather than change UI-owned state directly.
 
@@ -28,10 +27,9 @@ failed sends release the same owned result. partial worker startup uses the
 normal shutdown path to close, drain, and release its queues.
 
 `main.odin` keeps an owned `App` and a short-lived `Frame`. its frame stages
-handle events (`events.odin`), navigation, library results, playback,
+handle events (`events.odin`), navigation, library results, Soloist sync,
 scrolling (`scroll.odin`), layout, artwork, clicks (`click.odin`), transport
-(`transport.odin`), and persistence. stage order matters: a playback transfer
-must stop local audio before the playback stage, not during layout.
+(`transport.odin`), and persistence.
 
 ## ownership
 
@@ -98,41 +96,24 @@ pagination. show folder contents in the flat grid without adding folder UI.
 
 ## playback and Connect
 
-playback owns the queue. prefer Vorbis at 320, then 160, then 96 kbps.
-keep the previous title and artist together until the playback metadata is
-ready, then update both before publishing the MPRIS metadata snapshot.
-AP requests share one serialized connection and cipher state. Connect and
-AP use the same persistent device identity. library workers read the AP country
-code as an atomic two-letter copy, not a view into connection memory.
+local playback runs in a managed Spotify Soloist child process bound to
+`ws://127.0.0.1:0`. spoti downloads the official build for the current
+platform, verifies archive safety and `--version` expiry, and stores
+immutable builds by SHA-256 under the user state directory.
 
-the last-played record stores the queue, its current index, shuffle order,
-and playback source. restore moves the loaded queue into playback without
-starting audio. saves borrow the live queue only while encoding; there is no
-second owned queue snapshot. the last browsed collection is separate.
-rows that arrive later extend the restored queue when its source page is open;
-playback near the queue's end also requests more rows from that page.
-when the last track finishes without repeat, stop and select the first queued
-track at 0:00. Next from the last track does the same without starting audio.
-queue items retain titles and durations so the stopped footer needs no network
-request. automatic repeat-track and repeat-context transitions keep playing.
+Soloist builds expire after 90 days. the worker checks for a fresh build
+once an hour starting 30 days before expiry, stages it into `pending.json`,
+and swaps only while Soloist is inactive. if a newly adopted build crashes
+early twice before proving itself, spoti rolls back to `previous.json`.
+if Soloist exits with code 10 (expired), spoti automatically downloads a
+fresh build and restarts. child processes are tied to parent lifetime
+(`PR_SET_PDEATHSIG` on Linux, pipe watcher on macOS, Job Object on Windows).
 
-manual additions keep a queue-origin flag and stable ordinals. insert them
-after the current track and pending manual additions. shuffle keeps those
-pending additions in order. collection pagination counts only collection rows,
-not manual additions, so later pages do not skip tracks. saved queues retain
-the origin flag; restore rebuilds the collection-row count. a release queued
-from What's New loads under the feed, finishes all album pages, then inserts
-one FIFO run. queue and search tracks use the same add-to-playlist picker.
-
-Dealer requests become UI events. reply only after the UI accepts a command;
-reject unsupported commands. publish actual local playback state. send state
-only when it changes, or when the position drifts more than 1.5 s from the
-last timestamped position, as after a seek. stop local
-audio when another device takes playback.
-
-footer controls target the remote device while remote control is active.
-an explicit local track choice returns control to local playback. device
-transfer completion is handled before the playback stage.
+playback state, progress interpolation, and the live Spotify Connect queue
+mirror Soloist's pushed WebSocket events. single-track and context starts
+go directly over local WebSocket (zero Web API quota); context + track
+offset and track-list starts use `PUT /v1/me/player/play`. footer controls
+target the remote device while remote control is active.
 
 ## rendering and caching
 
@@ -188,22 +169,22 @@ for playlist ownership, not the full profile. confirmed membership writes
 invalidate the first cached Web API index page for that collection type.
 a successful new browser approval clears API response caches before the worker
 handles requests, since the grant can belong to another account. saved-grant
-refreshes keep the cache. artwork, audio, local history, and retry deadlines
+refreshes keep the cache. artwork, local history, and retry deadlines
 are not cleared by approval.
 
 API responses are fresh for five minutes; library pages for six hours.
 stale responses can cover network failures for up to 30 days. library cache
 directories are created once at launch; read paths do not create directories.
-the audio cache holds encrypted audio only, with a 4 GiB limit. audio keys and
-signed audio URLs stay in memory. persistent application state uses `state.json`
-without legacy format readers. volume changes update audio at once but the
-state file is written once when the drag ends.
+Soloist manages its own volatile playback cache (capped at 512 MiB via
+`--cache-size 512`). persistent application state uses `state.json` without
+legacy format readers. volume changes update playback at once while the state
+file is written once when the drag ends.
 
 ## diagnostics and portability
 
 logs contain endpoint shapes, status codes, timings, counts, and state flags.
-never log credentials, tokens, account or device IDs, signed audio URLs,
-connection keys, command bodies, or response bodies.
+never log credentials, API keys, tokens, redirect URLs, account or device IDs,
+raw Soloist stdout/stderr, or response bodies.
 
 use OS-specific files for platform boundaries. credentials use Secret Service,
 Keychain Services, or Credential Manager directly. refresh tokens never enter

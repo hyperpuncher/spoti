@@ -22,8 +22,9 @@ lightweight native desktop client for [spotify](https://www.spotify.com)
 - album details, artist discographies, and recent music from followed artists
 - save music and add or remove tracks from playlists
 - persistent playback queues, seeking, shuffle, and repeat
+- lossless local playback via spotify soloist (auto-downloaded and auto-updated)
 - spotify connect with playback transfer and remote controls
-- cached artwork and encrypted audio
+- cached artwork
 - light and dark themes
 
 ## built with
