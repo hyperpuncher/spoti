@@ -6,32 +6,23 @@ import c "core:c/libc"
 import "core:crypto"
 import "core:encoding/json"
 import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:time"
 import curl "vendor:curl"
 
 Options :: struct {
-	bearer:        string, // empty for signed CDN URLs; never forward account tokens
-	connection_id: string, // Dealer connection header; never logged
-	accept:        string, // optional Accept header, e.g. "application/json"
-	range:         string, // optional HTTP byte range, e.g. "0-65535"
-	method:        string, // PUT or DELETE with an empty body; empty keeps GET/POST
-	limit:         int,
-	range_info:    ^Range_Info, // optional validated Content-Range from a ranged GET
-	retry_after:   ^int, // optional Retry-After seconds from a 429
-	cancel:        ^bool, // optional worker cancellation, observed by curl during transfer
+	bearer:      string, // empty for unauthenticated reads; never forward account tokens
+	accept:      string, // optional Accept header, e.g. "application/json"
+	method:      string, // PUT or DELETE with an empty body; empty keeps GET/POST
+	limit:       int,
+	retry_after: ^int, // optional Retry-After seconds from a 429
+	cancel:      ^bool, // optional worker cancellation, observed by curl during transfer
 }
 
-Range_Info :: struct {
-	start, end, total: int,
-	valid:             bool,
-}
-
-// Header metadata one curl header callback can collect: range validation for
-// ranged CDN reads, and the wait a 429 asks for.
+// Header metadata one curl header callback collects (currently Retry-After on 429).
 Header_Capture :: struct {
-	range:       ^Range_Info,
 	retry_after: ^int,
 }
 
@@ -42,13 +33,10 @@ read_headers :: proc "c" (input: [^]u8, size, count: c.size_t, user: rawptr) -> 
 	capture := (^Header_Capture)(user)
 	line := strings.trim_space(string(input[:length]))
 	if strings.has_prefix(line, "HTTP/") {
-		if capture.range != nil {capture.range^ = {}}
 		if capture.retry_after != nil {capture.retry_after^ = 0}
 		return length
 	}
-	if capture.range != nil && len(line) >= 14 && strings.equal_fold(line[:14], "Content-Range:") {
-		capture.range^ = parse_content_range(strings.trim_space(line[14:]))
-	} else if capture.retry_after != nil &&
+	if capture.retry_after != nil &&
 	   len(line) >= 12 &&
 	   strings.equal_fold(line[:12], "Retry-After:") {
 		if seconds, valid := range_number(strings.trim_space(line[12:])); valid {
@@ -56,19 +44,6 @@ read_headers :: proc "c" (input: [^]u8, size, count: c.size_t, user: rawptr) -> 
 		}
 	}
 	return length
-}
-
-parse_content_range :: proc(value: string) -> Range_Info {
-	if !strings.has_prefix(value, "bytes ") {return {}}
-	bounds, slash, total_text := strings.partition(value[6:], "/")
-	if slash == "" {return {}}
-	start_text, dash, end_text := strings.partition(bounds, "-")
-	if dash == "" {return {}}
-	start, a := range_number(start_text)
-	end, b := range_number(end_text)
-	total, c := range_number(total_text)
-	if !a || !b || !c || end < start || total <= end {return {}}
-	return {start, end, total, true}
 }
 
 range_number :: proc(value: string) -> (number: int, ok: bool) {
@@ -256,9 +231,7 @@ request :: proc(
 	if !strings.has_prefix(address, "https://") ||
 	   strings.contains(address, "\x00") ||
 	   strings.contains_any(options.bearer, "\r\n\x00") ||
-	   strings.contains_any(options.connection_id, "\r\n\x00") ||
 	   strings.contains_any(options.accept, "\r\n\x00") ||
-	   strings.contains_any(options.range, "\r\n\x00") ||
 	   limit < 0 ||
 	   limit > 32 * 1024 * 1024 {
 		return nil, 0, false
@@ -306,12 +279,9 @@ request :: proc(
 	// curl keeps this pointer until perform completes, not just until setopt.
 	retry_after := 0
 	capture := Header_Capture {
-		range       = options.range_info,
-		retry_after = options.retry_after,
+		retry_after = web_api ? &retry_after : options.retry_after,
 	}
-	if web_api {capture.retry_after = &retry_after}
-	if options.range_info != nil || options.retry_after != nil || web_api {
-		if options.range_info != nil {options.range_info^ = {}}
+	if options.retry_after != nil || web_api {
 		if options.retry_after != nil {options.retry_after^ = 0}
 		if curl.easy_setopt(client, .HEADERFUNCTION, read_headers) != .E_OK ||
 		   curl.easy_setopt(client, .HEADERDATA, &capture) != .E_OK {return nil, 0, false}
@@ -331,16 +301,9 @@ request :: proc(
 			   curl.easy_setopt(client, .POSTFIELDSIZE, c.long(0)) != .E_OK {return nil, 0, false}
 		}
 	}
-	if options.range != "" {
-		c_range := strings.clone_to_cstring(options.range)
-		defer delete(c_range)
-		if curl.easy_setopt(client, .RANGE, c_range) != .E_OK {return nil, 0, false}
-	} else if curl.easy_setopt(client, .ACCEPT_ENCODING, cstring("")) != .E_OK {
-		// JSON compresses several times over; curl offers every built-in
-		// decoder and inflates before write_response applies the limit.
-		// Ranged reads keep identity bytes so offsets stay exact.
-		return nil, 0, false
-	}
+	// JSON compresses several times over; curl offers every built-in
+	// decoder and inflates before write_response applies the limit.
+	if curl.easy_setopt(client, .ACCEPT_ENCODING, cstring("")) != .E_OK {return nil, 0, false}
 	headers: ^curl.slist
 	defer {
 		for node := headers; node != nil; node = node.next {
@@ -359,16 +322,6 @@ request :: proc(
 			crypto.zero_explicit(rawptr(line), len(string(line)))
 			delete(line)
 		}
-		extended := curl.slist_append(headers, line)
-		if extended == nil {return nil, 0, false}
-		headers = extended
-	}
-	if options.connection_id != "" {
-		line := fmt.caprintf(
-			"X-Spotify-Connection-Id: %s",
-			options.connection_id,
-			allocator = context.temp_allocator,
-		)
 		extended := curl.slist_append(headers, line)
 		if extended == nil {return nil, 0, false}
 		headers = extended
@@ -427,4 +380,108 @@ open_handle :: proc() -> ^curl.CURL {
 
 close_handle :: proc(handle: rawptr) {
 	if handle != nil {curl.easy_cleanup((^curl.CURL)(handle))}
+}
+
+Download_Progress :: proc(downloaded, total: i64, user: rawptr)
+
+Download_State :: struct {
+	file:          ^os.File,
+	written:       i64,
+	limit:         i64,
+	cancel:        ^bool,
+	progress:      Download_Progress,
+	progress_user: rawptr,
+}
+
+write_download :: proc "c" (input: [^]u8, size, count: c.size_t, user: rawptr) -> c.size_t {
+	context = runtime.default_context()
+	state := (^Download_State)(user)
+	if count > 0 && size > c.size_t(max(int)) / count {return 0}
+	length := int(size * count)
+	if state.limit > 0 && state.written + i64(length) > state.limit {return 0}
+	chunk := input[:length]
+	for len(chunk) > 0 {
+		n, err := os.write(state.file, chunk)
+		if err != nil || n <= 0 {return 0}
+		state.written += i64(n)
+		chunk = chunk[n:]
+	}
+	return c.size_t(length)
+}
+
+download_progress :: proc "c" (
+	user: rawptr,
+	download_total, downloaded, upload_total, uploaded: i64,
+) -> c.int {
+	context = runtime.default_context()
+	state := (^Download_State)(user)
+	if state.cancel != nil && sync.atomic_load(state.cancel) {return 1}
+	if state.limit > 0 && download_total > state.limit {return 1}
+	if state.progress != nil {state.progress(downloaded, download_total, state.progress_user)}
+	return 0
+}
+
+// Streams an HTTPS download straight to disk with bounded size and progress.
+download_file :: proc(
+	address, dest_path, allowed_host: string,
+	limit: i64,
+	cancel: ^bool = nil,
+	progress: Download_Progress = nil,
+	progress_user: rawptr = nil,
+) -> (
+	status: int,
+	ok: bool,
+) {
+	if !strings.has_prefix(address, "https://") || strings.contains(address, "\x00") {return}
+	allowed_prefix := allowed_host != "" ? fmt.tprintf("https://%s/", allowed_host) : ""
+	if allowed_prefix != "" && !strings.has_prefix(address, allowed_prefix) {return}
+	client := open_handle()
+	if client == nil {return}
+	defer curl.easy_cleanup(client)
+	file, open_err := os.open(dest_path, {.Write, .Create, .Trunc})
+	if open_err != nil {return}
+	defer {
+		_ = os.close(file)
+		if !ok {_ = os.remove(dest_path)}
+	}
+	c_address := strings.clone_to_cstring(address, context.temp_allocator)
+	state := Download_State {
+		file          = file,
+		limit         = limit,
+		cancel        = cancel,
+		progress      = progress,
+		progress_user = progress_user,
+	}
+	if curl.easy_setopt(client, .URL, c_address) != .E_OK ||
+	   curl.easy_setopt(client, .FOLLOWLOCATION, c.long(1)) != .E_OK ||
+	   curl.easy_setopt(client, .REDIR_PROTOCOLS_STR, cstring("https")) != .E_OK ||
+	   curl.easy_setopt(client, .MAXREDIRS, c.long(5)) != .E_OK ||
+	   curl.easy_setopt(client, .TIMEOUT, c.long(180)) != .E_OK ||
+	   curl.easy_setopt(client, .WRITEFUNCTION, write_download) != .E_OK ||
+	   curl.easy_setopt(client, .WRITEDATA, &state) != .E_OK ||
+	   curl.easy_setopt(client, .NOPROGRESS, c.long(0)) != .E_OK ||
+	   curl.easy_setopt(client, .XFERINFOFUNCTION, download_progress) != .E_OK ||
+	   curl.easy_setopt(client, .XFERINFODATA, &state) != .E_OK {return}
+	started := time.now()
+	if err := curl.easy_perform(client); err != .E_OK {
+		diagnostic.http(
+			address,
+			-1,
+			int(state.written),
+			elapsed_ms(started),
+			curl_error = int(err),
+		)
+		return 0, false
+	}
+	code: c.long
+	if curl.easy_getinfo(client, .RESPONSE_CODE, &code) != .E_OK {return 0, false}
+	if allowed_prefix != "" {
+		effective: cstring
+		if curl.easy_getinfo(client, .EFFECTIVE_URL, &effective) != .E_OK || effective == nil {
+			return int(code), false
+		}
+		if !strings.has_prefix(string(effective), allowed_prefix) {return int(code), false}
+	}
+	diagnostic.http(address, int(code), int(state.written), elapsed_ms(started))
+	return int(code), code == 200
 }

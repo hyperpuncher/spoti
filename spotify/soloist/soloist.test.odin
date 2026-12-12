@@ -1,0 +1,170 @@
+package soloist
+
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:testing"
+
+@(test)
+parse_version_and_expiry_enforce_90_day_window :: proc(t: ^testing.T) {
+	now := i64(1_800_000_000)
+	ver, built, ok := parse_version("soloist 1.2.3 (abc) build 1799900000", now)
+	defer delete(ver)
+	testing.expect(t, ok)
+	testing.expect_value(t, ver, "1.2.3")
+	testing.expect_value(t, built, i64(1_799_900_000))
+
+	_, _, expired_ok := parse_version("soloist 1.2.3 build 1790000000", now)
+	testing.expect(t, !expired_ok)
+
+	b := Build {
+		version = "1.2.3",
+		built   = now - 61 * DAY,
+		checked = now - 2 * DAY,
+		digest  = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}
+	testing.expect(t, build_usable(b, now))
+	testing.expect(t, build_due(b, now, false))
+	b.checked = now - 60
+	testing.expect(t, !build_due(b, now, false))
+}
+
+@(test)
+trial_marks_unproven_build_bad_after_two_early_crashes :: proc(t: ^testing.T) {
+	trial: Trial
+	defer free_trial(&trial)
+	b := Build {
+		version = "1.0.0",
+		built   = 1_800_000_000,
+		digest  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}
+	testing.expect(t, trial_on_trial(trial, b.digest))
+	testing.expect(t, !trial_crashed(&trial, b))
+	testing.expect(t, trial_crashed(&trial, b))
+	testing.expect(t, trial_is_bad(trial, b.digest))
+
+	b2 := Build {
+		version = "1.1.0",
+		built   = 1_800_100_000,
+		digest  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+	}
+	testing.expect(t, trial_proved(&trial, b2))
+	testing.expect(t, !trial_on_trial(trial, b2.digest))
+	testing.expect(t, !trial_crashed(&trial, b2))
+	testing.expect(t, !trial_crashed(&trial, b2))
+	testing.expect(t, trial_crashed(&trial, b2))
+	testing.expect(t, trial_is_bad(trial, b2.digest))
+}
+
+@(test)
+apply_ws_message_updates_state_and_queue_across_events :: proc(t: ^testing.T) {
+	state: Playback_State
+	queue: [dynamic]Track_Info
+	defer free_playback_state(&state)
+	defer free_queue(&queue)
+
+	auth_json := `{"type":"auth_state","logged_in":true,"is_active":true,"device_name":"spoti"}`
+	k, ok := apply_ws_message(transmute([]u8)auth_json, &state, &queue)
+	testing.expect(t, ok && k == .Auth_State && state.logged_in && state.active)
+
+	state_json := `{"type":"playback_state","is_active":true,"status":"playing","volume":64,"position":{"position_ms":12340,"timestamp_ms":0,"speed":1},"context":{"uri":"spotify:album:abc"},"options":{"shuffle":true,"repeat":"track"},"item":{"uri":"spotify:track:t1","entity_type":"track","decorations":{"identity":{"name":"Song One"},"playback":{"duration_ms":180000},"visual_identity":{"cover":[{"url":"https://i.scdn.co/image/small","size":"small"},{"url":"https://i.scdn.co/image/def","size":"default"}]},"parent":{"entity":{"uri":"spotify:album:abc","decorations":{"identity":{"name":"Album One"}}}},"creators":[{"entity":{"uri":"spotify:artist:a1","decorations":{"identity":{"name":"Artist A"}}}},{"entity":{"uri":"spotify:artist:a2","decorations":{"identity":{"name":"Artist B"}}}}]}}}`
+	k, ok = apply_ws_message(transmute([]u8)state_json, &state, &queue)
+	testing.expect(t, ok && k == .Playback_State && state.playing)
+	testing.expect_value(t, state.repeat, Repeat_Mode.Track)
+	testing.expect_value(t, state.volume, 64)
+	testing.expect_value(t, state.position_ms, 12340)
+	testing.expect_value(t, state.track.name, "Song One")
+	testing.expect_value(t, state.track.artist, "Artist A, Artist B")
+	testing.expect_value(t, state.track.cover, "https://i.scdn.co/image/def")
+
+	vol_json := `{"type":"volume_changed","volume":42}`
+	k, ok = apply_ws_message(transmute([]u8)vol_json, &state, &queue)
+	testing.expect(t, ok && k == .Volume_Changed && state.volume == 42)
+
+	pause_json := `{"type":"playback_changed","status":"paused"}`
+	k, ok = apply_ws_message(transmute([]u8)pause_json, &state, &queue)
+	testing.expect(t, ok && k == .Playback_Changed && !state.playing)
+
+	queue_json := `{"type":"queue_changed","upcoming":[{"source":"queue","item":{"uri":"spotify:track:t2","entity_type":"track","decorations":{"identity":{"name":"Queued Track"},"playback":{"duration_ms":200000},"creators":[{"entity":{"uri":"spotify:artist:a3","decorations":{"identity":{"name":"Artist C"}}}}]}}}]}`
+	k, ok = apply_ws_message(transmute([]u8)queue_json, &state, &queue)
+	testing.expect(t, ok && k == .Queue_Changed && len(queue) == 1)
+	testing.expect(t, queue[0].queued)
+	testing.expect_value(t, queue[0].name, "Queued Track")
+}
+
+@(test)
+quality_prefs_writes_very_high_or_lossless_and_preserves_other_keys :: proc(t: ^testing.T) {
+	dir, err := os.make_directory_temp("", "spoti-soloist-prefs-*", context.temp_allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer _ = os.remove_all(dir)
+	settings := fmt.tprintf("%s/settings", dir)
+	_ = os.make_directory_all(settings)
+	prefs := fmt.tprintf("%s/prefs", settings)
+	_ = os.write_entire_file(
+		prefs,
+		transmute([]u8)string("app.locale=\"en\"\naudio.play_bitrate_enumeration=2\n"),
+	)
+
+	apply_quality_prefs(dir, false)
+	raw1, rerr1 := os.read_entire_file(prefs, context.temp_allocator)
+	if !testing.expect(t, rerr1 == nil) {return}
+	s1 := string(raw1)
+	testing.expect(t, strings.contains(s1, "app.locale=\"en\"\n"))
+	testing.expect(t, strings.contains(s1, "audio.play_bitrate_enumeration=4\n"))
+	testing.expect(t, strings.contains(s1, "audio.play_bitrate_non_metered_enumeration=4\n"))
+	testing.expect(t, !strings.contains(s1, "audio.play_bitrate_enumeration=2"))
+
+	apply_quality_prefs(dir, true)
+	apply_quality_prefs(dir, true)
+	raw2, rerr2 := os.read_entire_file(prefs, context.temp_allocator)
+	if !testing.expect(t, rerr2 == nil) {return}
+	testing.expect_value(
+		t,
+		string(raw2),
+		"app.locale=\"en\"\naudio.play_bitrate_enumeration=5\naudio.play_bitrate_non_metered_enumeration=5\n",
+	)
+}
+
+@(test)
+pointers_trial_and_gc_round_trip_on_disk :: proc(t: ^testing.T) {
+	dir, err := os.make_directory_temp("", "spoti-soloist-builds-*", context.temp_allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer _ = os.remove_all(dir)
+
+	b1 := Build {
+		version = "1.0.0",
+		built   = 1_800_000_000,
+		checked = 1_800_000_100,
+		digest  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}
+	b2 := Build {
+		version = "1.1.0",
+		built   = 1_800_100_000,
+		checked = 1_800_100_100,
+		digest  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+	}
+	stale := fmt.tprintf("%s/staging-stale", dir)
+	d1 := fmt.tprintf("%s/%s", dir, b1.digest)
+	d2 := fmt.tprintf("%s/%s", dir, b2.digest)
+	_ = os.make_directory_all(d1)
+	trial: Trial
+	defer free_trial(&trial)
+	adopt_build(dir, b1, trial)
+	_ = os.make_directory_all(d2)
+	_ = os.make_directory_all(stale)
+	adopt_build(dir, b2, trial)
+
+	cur, cur_ok := load_pointer(dir, "current.json")
+	defer free_build(&cur)
+	prev, prev_ok := load_pointer(dir, "previous.json")
+	defer free_build(&prev)
+	testing.expect(t, cur_ok && cur.version == "1.1.0" && cur.digest == b2.digest)
+	testing.expect(t, prev_ok && prev.version == "1.0.0" && prev.digest == b1.digest)
+	testing.expect(t, os.exists(d1) && os.exists(d2) && !os.exists(stale))
+
+	_ = trial_proved(&trial, b2)
+	save_trial(dir, trial)
+	loaded := load_trial(dir)
+	defer free_trial(&loaded)
+	testing.expect_value(t, loaded.proven, b2.digest)
+}

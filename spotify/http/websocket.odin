@@ -18,7 +18,9 @@ WebSocket :: struct {
 }
 
 ws_open :: proc(address: string, cancel: ^bool) -> (socket: WebSocket, ok: bool) {
-	if !strings.has_prefix(address, "wss://") || strings.contains(address, "\x00") {return}
+	if (!strings.has_prefix(address, "wss://") &&
+		   !strings.has_prefix(address, "ws://127.0.0.1:")) ||
+	   strings.contains(address, "\x00") {return}
 	socket.handle = open_handle()
 	if socket.handle == nil {return}
 	defer if !ok {ws_close(&socket)}

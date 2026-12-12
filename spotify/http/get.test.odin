@@ -47,21 +47,16 @@ get_rejects_invalid_or_non_https_addresses :: proc(t: ^testing.T) {
 @(test)
 header_capture_reads_retry_after_and_resets_per_response :: proc(t: ^testing.T) {
 	retry_after := 7
-	info: Range_Info
 	capture := Header_Capture {
-		range       = &info,
 		retry_after = &retry_after,
 	}
 	feed_header(&capture, "HTTP/1.1 429 Too Many Requests\r\n")
 	testing.expect_value(t, retry_after, 0)
 	feed_header(&capture, "Retry-After: 121\r\n")
 	testing.expect_value(t, retry_after, 121)
-	feed_header(&capture, "Content-Range: bytes 0-15/1000\r\n")
-	testing.expect(t, info.valid && info.start == 0 && info.end == 15 && info.total == 1000)
-	// A new response clears both, and a malformed value leaves the reset one.
+	// A new response clears Retry-After, and a malformed value leaves it reset.
 	feed_header(&capture, "HTTP/1.1 200 OK\r\n")
 	testing.expect_value(t, retry_after, 0)
-	testing.expect(t, !info.valid)
 	feed_header(&capture, "Retry-After: soon\r\n")
 	testing.expect_value(t, retry_after, 0)
 	// A shared cooldown rejects a different Web API request without network I/O.
