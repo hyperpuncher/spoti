@@ -1,6 +1,5 @@
 package library
 
-import ap "../ap"
 import track "../track"
 import "core:fmt"
 import "core:mem/virtual"
@@ -11,9 +10,9 @@ import "core:testing"
 test_top_track :: proc(gid: [16]u8, name: string, duration_ms: u64) -> [dynamic]u8 {
 	bytes := gid
 	message := make([dynamic]u8)
-	ap.put_bytes(&message, 1, bytes[:])
-	ap.put_bytes(&message, 2, transmute([]u8)name)
-	ap.put_number(&message, 7, duration_ms << 1) // sint32 zigzag
+	put_bytes(&message, 1, bytes[:])
+	put_bytes(&message, 2, transmute([]u8)name)
+	put_number(&message, 7, duration_ms << 1) // sint32 zigzag
 	return message
 }
 
@@ -33,17 +32,17 @@ test_top_uri :: proc(gid: [16]u8) -> string {
 test_artist_response :: proc(artist: []u8) -> [dynamic]u8 {
 	payload := make([dynamic]u8)
 	defer delete(payload)
-	ap.put_bytes(&payload, 2, artist)
+	put_bytes(&payload, 2, artist)
 	entity := make([dynamic]u8)
 	defer delete(entity)
-	ap.put_bytes(&entity, 2, transmute([]u8)string("spotify:artist:abc"))
-	ap.put_bytes(&entity, 3, payload[:])
+	put_bytes(&entity, 2, transmute([]u8)string("spotify:artist:abc"))
+	put_bytes(&entity, 3, payload[:])
 	array := make([dynamic]u8)
 	defer delete(array)
-	ap.put_number(&array, 2, ARTIST_V4)
-	ap.put_bytes(&array, 3, entity[:])
+	put_number(&array, 2, ARTIST_V4)
+	put_bytes(&array, 3, entity[:])
 	body := make([dynamic]u8)
-	ap.put_bytes(&body, 2, array[:])
+	put_bytes(&body, 2, array[:])
 	return body
 }
 
@@ -62,16 +61,16 @@ artist_top_tracks_choose_the_country_block :: proc(t: ^testing.T) {
 
 	account_block := make([dynamic]u8)
 	defer delete(account_block)
-	ap.put_bytes(&account_block, 1, transmute([]u8)string("US"))
-	ap.put_bytes(&account_block, 2, account[:])
+	put_bytes(&account_block, 1, transmute([]u8)string("US"))
+	put_bytes(&account_block, 2, account[:])
 	worldwide_block := make([dynamic]u8)
 	defer delete(worldwide_block)
-	ap.put_bytes(&worldwide_block, 2, worldwide[:]) // empty country = global
+	put_bytes(&worldwide_block, 2, worldwide[:]) // empty country = global
 
 	artist := make([dynamic]u8)
 	defer delete(artist)
-	ap.put_bytes(&artist, 4, worldwide_block[:])
-	ap.put_bytes(&artist, 4, account_block[:])
+	put_bytes(&artist, 4, worldwide_block[:])
+	put_bytes(&artist, 4, account_block[:])
 	body := test_artist_response(artist[:])
 	defer delete(body)
 

@@ -5,7 +5,6 @@
 package library
 
 import diagnostic "../../diagnostic"
-import ap "../ap"
 import http "../http"
 import session "../session"
 import track "../track"
@@ -26,7 +25,7 @@ Playlist_Window :: struct {
 }
 
 playlist_revision :: proc(body: []u8) -> string {
-	rev, found, valid := ap.get_bytes(body, 1)
+	rev, found, valid := get_bytes(body, 1)
 	if !valid || !found || len(rev) == 0 || len(rev) > 64 {return ""}
 	return string(rev)
 }
@@ -179,8 +178,8 @@ fetch_session_playlist_detail :: proc(
 		if !fetched || status != 200 {delete(body); return}
 	}
 	defer delete(body)
-	attributes, _, valid := ap.get_bytes(body[:], 3)
-	owner, _, owner_valid := ap.get_bytes(body[:], 16)
+	attributes, _, valid := get_bytes(body[:], 3)
+	owner, _, owner_valid := get_bytes(body[:], 16)
 	if !valid || !owner_valid {status = PLAYLIST_INVALID_RESPONSE; return}
 	header, parsed := playlist_attributes(attributes)
 	if !parsed || header.name == "" {status = PLAYLIST_INVALID_RESPONSE; return}
@@ -270,30 +269,30 @@ write_playlist_cache :: proc(id: string, offset: int, window, metadata: []u8) {
 }
 
 parse_playlist_window :: proc(body: []u8, offset: int) -> (window: Playlist_Window, ok: bool) {
-	length, _, length_valid := ap.get_number(body, 2)
+	length, _, length_valid := get_number(body, 2)
 	if !length_valid || length > 1_000_000 || offset < 0 || offset > 1_000_000 {return}
-	contents, present, readable := ap.get_bytes(body, 5)
+	contents, present, readable := get_bytes(body, 5)
 	if !readable {return}
 	if !present {
 		if length != 0 || offset != 0 {return}
 		return {}, true
 	}
-	position, seen, parsed := ap.get_number(contents, 1)
+	position, seen, parsed := get_number(contents, 1)
 	if !parsed || !seen || position != u64(offset) {return}
-	truncated, marked, decoded := ap.get_number(contents, 2)
+	truncated, marked, decoded := get_number(contents, 2)
 	if !decoded || !marked || truncated > 1 {return}
 	uris := make([dynamic]string, 0, PLAYLIST_PAGE_SIZE, context.temp_allocator)
 	added_at := make([dynamic]i64, 0, PLAYLIST_PAGE_SIZE, context.temp_allocator)
 	pos := 0
 	for pos < len(contents) {
-		field, wire, item, _, field_valid := ap.next_field(contents, &pos)
+		field, wire, item, _, field_valid := next_field(contents, &pos)
 		if !field_valid {return}
 		if field != 3 {continue}
 		if wire != 2 || len(uris) >= PLAYLIST_PAGE_SIZE {return}
-		uri, uri_found, item_valid := ap.get_bytes(item, 1)
+		uri, uri_found, item_valid := get_bytes(item, 1)
 		if !item_valid || !uri_found || len(uri) == 0 || len(uri) > 512 {return}
-		attributes, _, attrs_valid := ap.get_bytes(item, 2)
-		timestamp, _, timestamp_valid := ap.get_number(attributes, 2)
+		attributes, _, attrs_valid := get_bytes(item, 2)
+		timestamp, _, timestamp_valid := get_number(attributes, 2)
 		if !attrs_valid || !timestamp_valid {return}
 		append(&uris, string(uri))
 		append(&added_at, timestamp <= u64(max(i64)) ? i64(timestamp) : 0)
@@ -319,7 +318,7 @@ playlist_metadata_request :: proc(uris: []string) -> [dynamic]u8 {
 	for uri in uris {
 		if _, supported := playlist_track_id(uri); !supported || uri in asked {continue}
 		asked[uri] = true
-		ap.extension_request(&request, uri, ap.TRACK_V4)
+		extension_request(&request, uri, TRACK_V4)
 	}
 	return request
 }
@@ -337,7 +336,7 @@ fetch_track_metadata_batch :: proc(
 ) {
 	body, status, ok = http.protobuf_request(
 		"POST",
-		ap.EXTENDED_METADATA_ADDRESS,
+		EXTENDED_METADATA_ADDRESS,
 		request,
 		{bearer = access, limit = 2 * 1024 * 1024, cancel = cancel},
 		reuse,
@@ -365,35 +364,35 @@ parse_playlist_metadata :: proc(
 	}
 	pos := 0
 	for pos < len(body) {
-		array_field, array_wire, array, _, array_valid := ap.next_field(body, &pos)
+		array_field, array_wire, array, _, array_valid := next_field(body, &pos)
 		if !array_valid {return}
 		if array_field != 2 {continue}
 		if array_wire != 2 {return}
-		kind, _, kind_valid := ap.get_number(array, 2)
+		kind, _, kind_valid := get_number(array, 2)
 		if !kind_valid {return}
 		if kind != 10 {continue}
-		provider, provider_valid := ap.extension_status(array)
+		provider, provider_valid := extension_status(array)
 		if !provider_valid || provider != 0 && provider != 200 {return}
 		cursor := 0
 		for cursor < len(array) {
-			entity_field, entity_wire, entity, _, entity_valid := ap.next_field(array, &cursor)
+			entity_field, entity_wire, entity, _, entity_valid := next_field(array, &cursor)
 			if !entity_valid {return}
 			if entity_field != 3 {continue}
 			if entity_wire != 2 {return}
-			uri_bytes, present, uri_valid := ap.get_bytes(entity, 2)
+			uri_bytes, present, uri_valid := get_bytes(entity, 2)
 			if !present || !uri_valid {return}
 			uri := string(uri_bytes)
 			answer, requested := &answers[uri]
 			if !requested || answer.seen {return}
-			code, status_valid := ap.extension_status(entity)
+			code, status_valid := extension_status(entity)
 			if !status_valid {return}
 			answer.seen = true
 			if code == 404 || code == 451 {continue} 	// unavailable tracks are not playable
 			if code != 0 && code != 200 {return}
 			if session.track_unavailable(uri) {continue}
-			any, has_data, data_valid := ap.get_bytes(entity, 3)
+			any, has_data, data_valid := get_bytes(entity, 3)
 			if !has_data || !data_valid {return}
-			metadata, has_payload, payload_valid := ap.get_bytes(any, 2)
+			metadata, has_payload, payload_valid := get_bytes(any, 2)
 			if !has_payload || !payload_valid {return}
 			unavailable := false
 			row, row_valid := playlist_track_row(metadata, uri, allocator, &unavailable)
@@ -434,18 +433,18 @@ playlist_track_row :: proc(
 	if unavailable != nil {unavailable^ = false}
 	id, id_valid := playlist_track_id(uri)
 	if !id_valid {return}
-	gid, found, gid_valid := ap.get_bytes(body, 1)
+	gid, found, gid_valid := get_bytes(body, 1)
 	if !found || !gid_valid || len(gid) != 16 {return}
 	for b, i in gid {if b != id[i] {return}}
-	if track.unavailable_everywhere(body) {
+	if track_unavailable_everywhere(body) {
 		if unavailable != nil {unavailable^ = true}
 		return
 	}
-	name, present, readable := ap.get_bytes(body, 2)
+	name, present, readable := get_bytes(body, 2)
 	if !present || !readable {return}
-	duration, _, decoded := ap.get_number(body, 7)
+	duration, _, decoded := get_number(body, 7)
 	if !decoded || duration & 1 != 0 || duration >> 1 > u64(max(i32)) {return}
-	explicit, _, explicit_valid := ap.get_number(body, 9)
+	explicit, _, explicit_valid := get_number(body, 9)
 	if !explicit_valid || explicit > 1 {return}
 	ref := Track_Ref {
 		uri         = uri,
@@ -458,16 +457,16 @@ playlist_track_row :: proc(
 	album_name, album_uri := "", ""
 	pos := 0
 	for pos < len(body) {
-		field, wire, bytes, _, field_valid := ap.next_field(body, &pos)
+		field, wire, bytes, _, field_valid := next_field(body, &pos)
 		if !field_valid {return}
 		switch field {
 		case 4:
 			if wire != 2 || len(artists) >= 128 {return}
-			artist_name, _, artist_valid := ap.get_bytes(bytes, 2)
+			artist_name, _, artist_valid := get_bytes(bytes, 2)
 			if !artist_valid {return}
 			// The GID is best-effort: a nameless link beats a dropped row.
 			artist_uri := ""
-			if artist_gid, _, artist_gid_valid := ap.get_bytes(bytes, 1);
+			if artist_gid, _, artist_gid_valid := get_bytes(bytes, 1);
 			   artist_gid_valid && len(artist_gid) == 16 {
 				raw: [16]u8
 				copy(raw[:], artist_gid)
@@ -479,14 +478,14 @@ playlist_track_row :: proc(
 			}
 		case 3:
 			if wire != 2 || !playlist_album_images(bytes, &images) {return}
-			if album_gid, _, album_gid_valid := ap.get_bytes(bytes, 1);
+			if album_gid, _, album_gid_valid := get_bytes(bytes, 1);
 			   album_gid_valid && len(album_gid) == 16 {
 				raw: [16]u8
 				copy(raw[:], album_gid)
 				id := track.base62_id(raw, context.temp_allocator)
 				album_uri = fmt.tprintf("spotify:album:%s", id)
 			}
-			if album_title, _, album_title_valid := ap.get_bytes(bytes, 2);
+			if album_title, _, album_title_valid := get_bytes(bytes, 2);
 			   album_title_valid && len(album_title) > 0 {
 				album_name = string(album_title)
 			}
@@ -500,17 +499,17 @@ playlist_track_row :: proc(
 playlist_album_images :: proc(body: []u8, images: ^[dynamic]Image, group: bool = false) -> bool {
 	pos := 0
 	for pos < len(body) {
-		field, wire, bytes, _, valid := ap.next_field(body, &pos)
+		field, wire, bytes, _, valid := next_field(body, &pos)
 		if !valid {return false}
 		if !group && field == 17 {
 			if wire != 2 || !playlist_album_images(bytes, images, true) {return false}
 		} else if field == (group ? 1 : 9) {
 			if wire != 2 || len(images^) >= 32 {return false}
-			id, found, parsed := ap.get_bytes(bytes, 1)
+			id, found, parsed := get_bytes(bytes, 1)
 			if !parsed {return false}
 			if !found || len(id) != 20 {continue}
-			size, _, decoded := ap.get_number(bytes, 2)
-			width, _, readable := ap.get_number(bytes, 3)
+			size, _, decoded := get_number(bytes, 2)
+			width, _, readable := get_number(bytes, 3)
 			if !decoded || !readable || width & 1 != 0 || width >> 1 > u64(max(i32)) {return false}
 			pixels := int(width >> 1)
 			if pixels == 0 {pixels = size == 1 ? 64 : size == 2 ? 640 : size == 3 ? 1200 : 300}

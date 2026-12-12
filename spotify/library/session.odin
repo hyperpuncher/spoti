@@ -85,19 +85,10 @@ read_artist_overview :: proc(
 	reuse: rawptr = nil,
 ) {
 	if !authorize_session(client, tokens, interactive = false) {return}
-	code := session.cached_country()
-	country := ""
-	if code != {} {country = string(code[:])}
-	if fetch_artist_overview(tokens.access, detail, country, reuse, &client.cancel) {return}
+	if fetch_artist_overview(tokens.access, detail, "", reuse, &client.cancel) {return}
 	allocator, arena_ok := init_arena(&detail.arena)
 	if !arena_ok {return}
-	rows, _, ok := fetch_artist_top_tracks(
-		tokens.access,
-		detail.id,
-		allocator,
-		reuse,
-		country = country,
-	)
+	rows, _, ok := fetch_artist_top_tracks(tokens.access, detail.id, allocator, reuse)
 	if ok {detail.rows = rows}
 }
 

@@ -4,11 +4,54 @@ package session
 import diagnostic "../../diagnostic"
 import credential "../credential"
 import oauth "../oauth"
+import track "../track"
 import "core:crypto"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
 import "core:time"
+
+Keyring_Mode :: enum {
+	None,
+	Remember,
+}
+
+profile_mutex: sync.Mutex
+cached_account: string
+unavailable_mutex: sync.Mutex
+unavailable_tracks: map[[16]u8]struct{}
+
+cancelled :: proc(cancel: ^bool) -> bool {
+	return cancel != nil && sync.atomic_load(cancel)
+}
+
+// Store the signed-in account ID (fetched by the Web API /v1/me call).
+set_account_name :: proc(id: string) {
+	if id == "" {return}
+	sync.guard(&profile_mutex)
+	if cached_account == id {return}
+	delete(cached_account)
+	cached_account = strings.clone(id)
+}
+
+account_name :: proc(_: string, cancel: ^bool = nil) -> string {
+	if cancelled(cancel) {return ""}
+	sync.guard(&profile_mutex)
+	return cached_account != "" ? strings.clone(cached_account) : ""
+}
+
+track_unavailable :: proc(uri: string) -> bool {
+	id, valid := track.parse_id(uri)
+	if !valid {return false}
+	sync.guard(&unavailable_mutex)
+	return id in unavailable_tracks
+}
+
+mark_track_unavailable :: proc(id: [16]u8) {
+	sync.guard(&unavailable_mutex)
+	if unavailable_tracks == nil {unavailable_tracks = make(map[[16]u8]struct{})}
+	unavailable_tracks[id] = {}
+}
 
 // Playback and playlist workers must not open competing listeners on port 8898.
 authorization_mutex: sync.Mutex
@@ -23,7 +66,11 @@ clone_authorization :: proc(tokens: oauth.Tokens) -> oauth.Tokens {
 }
 
 clear_authorization :: proc() {
-	clear_connection()
+	{
+		sync.guard(&profile_mutex)
+		delete(cached_account)
+		cached_account = ""
+	}
 	sync.guard(&authorization_mutex)
 	oauth.wipe_tokens(&authorization_tokens)
 }

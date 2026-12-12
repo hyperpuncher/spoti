@@ -4,6 +4,7 @@ package library
 
 import diagnostic "../../diagnostic"
 import http "../http"
+import session "../session"
 import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
@@ -997,6 +998,7 @@ fetch_me :: proc(access: string, reuse: rawptr = nil) -> (id: string, status: in
 	cached, hit := cache_read("api", ME_CACHE_KEY, PAGE_TTL)
 	defer delete(cached)
 	if hit && safe_id(string(cached[:]), account = true) {
+		session.set_account_name(string(cached[:]))
 		return strings.clone(string(cached[:])), 200, true
 	}
 	body, code, fetched := http.get(ME_ADDRESS, {bearer = access, limit = 64 * 1024}, reuse)
@@ -1017,5 +1019,6 @@ fetch_me :: proc(access: string, reuse: rawptr = nil) -> (id: string, status: in
 		return "", code, false
 	}
 	cache_write("api", ME_CACHE_KEY, transmute([]u8)profile.id)
+	session.set_account_name(profile.id)
 	return strings.clone(profile.id), code, true
 }

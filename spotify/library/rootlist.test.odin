@@ -1,6 +1,5 @@
 package library
 
-import ap "../ap"
 import oauth "../oauth"
 import "core:strings"
 import "core:testing"
@@ -76,27 +75,27 @@ initial_session_list_reaches_the_library_without_freeing_its_account_early :: pr
 rootlist_keeps_spotify_playlists_and_counts_folder_positions :: proc(t: ^testing.T) {
 	attributes := make([dynamic]u8)
 	defer delete(attributes)
-	ap.put_bytes(&attributes, 1, transmute([]u8)string("Release Radar"))
+	put_bytes(&attributes, 1, transmute([]u8)string("Release Radar"))
 	meta := make([dynamic]u8)
 	defer delete(meta)
-	ap.put_bytes(&meta, 2, attributes[:])
-	ap.put_number(&meta, 3, 200)
-	ap.put_bytes(&meta, 5, transmute([]u8)string("spotify"))
+	put_bytes(&meta, 2, attributes[:])
+	put_number(&meta, 3, 200)
+	put_bytes(&meta, 5, transmute([]u8)string("spotify"))
 	contents := make([dynamic]u8)
 	defer delete(contents)
-	ap.put_number(&contents, 1, 36)
-	ap.put_number(&contents, 2, 1)
+	put_number(&contents, 1, 36)
+	put_number(&contents, 2, 1)
 	for uri in ([]string{"spotify:start-group:fixture", "spotify:playlist:0000000000000000000001"}) {
 		item := make([dynamic]u8)
 		defer delete(item)
-		ap.put_bytes(&item, 1, transmute([]u8)uri)
-		ap.put_bytes(&contents, 3, item[:])
-		ap.put_bytes(&contents, 4, meta[:])
+		put_bytes(&item, 1, transmute([]u8)uri)
+		put_bytes(&contents, 3, item[:])
+		put_bytes(&contents, 4, meta[:])
 	}
 	body := make([dynamic]u8)
 	defer delete(body)
-	ap.put_number(&body, 2, 40)
-	ap.put_bytes(&body, 5, contents[:])
+	put_number(&body, 2, 40)
+	put_bytes(&body, 5, contents[:])
 	page, ok := parse_rootlist(body[:], "fixture", 36)
 	defer free_page(&page)
 	if !testing.expect(t, ok) {return}
@@ -116,13 +115,13 @@ rootlist_keeps_spotify_playlists_and_counts_folder_positions :: proc(t: ^testing
 rootlist_rejects_incomplete_decorations_and_wrong_windows :: proc(t: ^testing.T) {
 	contents := make([dynamic]u8)
 	defer delete(contents)
-	ap.put_number(&contents, 1, 36)
-	ap.put_number(&contents, 2, 1)
-	ap.put_bytes(&contents, 3, []u8{0x0a, 1, 'x'})
+	put_number(&contents, 1, 36)
+	put_number(&contents, 2, 1)
+	put_bytes(&contents, 3, []u8{0x0a, 1, 'x'})
 	body := make([dynamic]u8)
 	defer delete(body)
-	ap.put_number(&body, 2, 40)
-	ap.put_bytes(&body, 5, contents[:])
+	put_number(&body, 2, 40)
+	put_bytes(&body, 5, contents[:])
 	_, ok := parse_rootlist(body[:], "fixture", 36)
 	testing.expect(t, !ok, "a missing decoration must not silently hide a playlist")
 	_, ok = parse_rootlist(body[:], "fixture", 0)
@@ -135,22 +134,22 @@ rootlist_rejects_incomplete_decorations_and_wrong_windows :: proc(t: ^testing.T)
 playlist_banner_is_separate_from_cover_art :: proc(t: ^testing.T) {
 	attributes, field: [dynamic]u8
 	defer {delete(attributes); delete(field)}
-	ap.put_bytes(&attributes, 1, transmute([]u8)string("Energy Booster Rock"))
-	ap.put_bytes(&field, 1, transmute([]u8)string("header_image_url_desktop"))
-	ap.put_bytes(&field, 2, transmute([]u8)string("https://i.scdn.co/image/banner"))
-	ap.put_bytes(&attributes, 12, field[:])
+	put_bytes(&attributes, 1, transmute([]u8)string("Energy Booster Rock"))
+	put_bytes(&field, 1, transmute([]u8)string("header_image_url_desktop"))
+	put_bytes(&field, 2, transmute([]u8)string("https://i.scdn.co/image/banner"))
+	put_bytes(&attributes, 12, field[:])
 	ref, ok := playlist_attributes(attributes[:])
 	testing.expect(t, ok)
 	testing.expect_value(t, ref.banner, "https://i.scdn.co/image/banner")
 	testing.expect_value(t, len(ref.images), 0)
 	clear(&field)
-	ap.put_bytes(&field, 1, transmute([]u8)string("lexicon_context_url"))
-	ap.put_bytes(
+	put_bytes(&field, 1, transmute([]u8)string("lexicon_context_url"))
+	put_bytes(
 		&field,
 		2,
 		transmute([]u8)string("hm://lexicon-session-provider/context-resolve/v2/session?x=1"),
 	)
-	ap.put_bytes(&attributes, 12, field[:])
+	put_bytes(&attributes, 12, field[:])
 	ref, ok = playlist_attributes(attributes[:])
 	testing.expect(t, ok)
 	testing.expect_value(
@@ -161,10 +160,10 @@ playlist_banner_is_separate_from_cover_art :: proc(t: ^testing.T) {
 	// Non-lexicon URLs must not overwrite a valid context URL or be accepted.
 	clear(&attributes)
 	clear(&field)
-	ap.put_bytes(&attributes, 1, transmute([]u8)string("Other"))
-	ap.put_bytes(&field, 1, transmute([]u8)string("lexicon_context_url"))
-	ap.put_bytes(&field, 2, transmute([]u8)string("hm://keymaster/token/authenticated"))
-	ap.put_bytes(&attributes, 12, field[:])
+	put_bytes(&attributes, 1, transmute([]u8)string("Other"))
+	put_bytes(&field, 1, transmute([]u8)string("lexicon_context_url"))
+	put_bytes(&field, 2, transmute([]u8)string("hm://keymaster/token/authenticated"))
+	put_bytes(&attributes, 12, field[:])
 	ref, ok = playlist_attributes(attributes[:])
 	testing.expect(t, ok && ref.context_url == "")
 }

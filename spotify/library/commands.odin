@@ -5,7 +5,9 @@ package library
 
 import diagnostic "../../diagnostic"
 import http "../http"
+import "core:encoding/json"
 import "core:fmt"
+import "core:net"
 import "core:strings"
 
 PLAY_ADDRESS :: "https://api.spotify.com/v1/me/player/play"
@@ -89,4 +91,68 @@ send_command :: proc(
 	code, sent := http.write(command_method(command), address, {bearer = access}, reuse)
 	diagnostic.writef("connect command=%v status=%d ok=%v", command, code, sent)
 	return code, sent && code == 204
+}
+
+@(private)
+play_body :: proc(
+	context_uri, offset_uri: string,
+	uris: []string = nil,
+	allocator := context.temp_allocator,
+) -> (
+	data: []u8,
+	ok: bool,
+) {
+	err: json.Marshal_Error
+	if context_uri != "" && offset_uri != "" {
+		payload := struct {
+			context_uri: string,
+			offset:      struct {
+				uri: string,
+			},
+		} {
+			context_uri = context_uri,
+			offset = {uri = offset_uri},
+		}
+		data, err = json.marshal(payload, allocator = allocator)
+	} else if context_uri != "" {
+		payload := struct {
+			context_uri: string,
+		} {
+			context_uri = context_uri,
+		}
+		data, err = json.marshal(payload, allocator = allocator)
+	} else if len(uris) > 0 {
+		payload := struct {
+			uris: []string,
+		} {
+			uris = uris[:min(len(uris), 100)],
+		}
+		data, err = json.marshal(payload, allocator = allocator)
+	} else {
+		return nil, false
+	}
+	return data, err == nil
+}
+
+// Starts playback of a context (album/playlist/artist, optional track offset)
+// or a list of track URIs on the target (or active) Connect device.
+play_on_device :: proc(
+	access, device_id, context_uri, offset_uri: string,
+	uris: []string = nil,
+	reuse: rawptr = nil,
+) -> (
+	status: int,
+	ok: bool,
+) {
+	data, built := play_body(context_uri, offset_uri, uris)
+	if !built {return 0, false}
+	address := PLAY_ADDRESS
+	if device_id != "" {
+		encoded := net.percent_encode(device_id, context.temp_allocator)
+		address = fmt.tprintf("%s?device_id=%s", PLAY_ADDRESS, encoded)
+	}
+	body, code, sent := http.json_request("PUT", address, string(data), {bearer = access}, reuse)
+	delete(body)
+	diagnostic.writef("connect play status=%d ok=%v", code, sent)
+	return code, sent && (code == 204 || code == 200)
 }

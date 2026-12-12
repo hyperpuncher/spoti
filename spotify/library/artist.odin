@@ -8,7 +8,6 @@
 package library
 
 import diagnostic "../../diagnostic"
-import ap "../ap"
 import http "../http"
 import track "../track"
 import "base:runtime"
@@ -25,9 +24,9 @@ artist_metadata_request :: proc(uri: string) -> [dynamic]u8 {
 	request := make([dynamic]u8)
 	entity := make([dynamic]u8)
 	defer delete(entity)
-	ap.put_bytes(&entity, 1, transmute([]u8)uri)
-	ap.put_bytes(&entity, 2, []u8{0x08, ARTIST_V4}) // ExtensionQuery: ARTIST_V4
-	ap.put_bytes(&request, 2, entity[:])
+	put_bytes(&entity, 1, transmute([]u8)uri)
+	put_bytes(&entity, 2, []u8{0x08, ARTIST_V4}) // ExtensionQuery: ARTIST_V4
+	put_bytes(&request, 2, entity[:])
 	return request
 }
 
@@ -134,7 +133,7 @@ fetch_artist_body :: proc(
 	defer delete(request)
 	body, status, ok = http.protobuf_request(
 		"POST",
-		ap.EXTENDED_METADATA_ADDRESS,
+		EXTENDED_METADATA_ADDRESS,
 		request[:],
 		{bearer = access, limit = ARTIST_METADATA_LIMIT},
 		reuse,
@@ -153,7 +152,7 @@ parse_artist_top_uris :: proc(
 	uris: []string,
 	ok: bool,
 ) {
-	artist, found, valid := ap.extension_message(body, ARTIST_V4)
+	artist, found, valid := extension_message(body, ARTIST_V4)
 	if !valid {return nil, false}
 	if !found {return nil, true}
 	return parse_artist_top_message(artist, country, allocator)
@@ -174,11 +173,11 @@ parse_artist_top_message :: proc(
 	best_priority := -1
 	pos := 0
 	for pos < len(body) {
-		field, wire, bytes, _, valid := ap.next_field(body, &pos)
+		field, wire, bytes, _, valid := next_field(body, &pos)
 		if !valid {return nil, false}
 		if field != 4 {continue}
 		if wire != 2 {return nil, false}
-		name, _, name_valid := ap.get_bytes(bytes, 1)
+		name, _, name_valid := get_bytes(bytes, 1)
 		if !name_valid {return nil, false}
 		priority := len(name) == 0 ? 1 : 0
 		if country != "" && string(name) == country {priority = 2}
@@ -189,11 +188,11 @@ parse_artist_top_message :: proc(
 	count := 0
 	pos = 0
 	for pos < len(block) && count < TOP_TRACKS_MAX {
-		field, wire, message, _, valid := ap.next_field(block, &pos)
+		field, wire, message, _, valid := next_field(block, &pos)
 		if !valid {return nil, false}
 		if field != 2 {continue}
 		if wire != 2 {return nil, false}
-		gid, present, gid_valid := ap.get_bytes(message, 1)
+		gid, present, gid_valid := get_bytes(message, 1)
 		if !gid_valid {return nil, false}
 		if !present || len(gid) != 16 {continue}
 		raw: [16]u8

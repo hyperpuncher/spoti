@@ -81,6 +81,15 @@ read_release_feed :: proc(client: ^Client, tokens: ^oauth.Tokens, result: ^Resul
 		return
 	}
 	account := session.account_name(tokens.access, &client.cancel)
+	if account == "" {
+		if cached, hit := cache_read("api", ME_CACHE_KEY, API_STALE); hit {
+			defer delete(cached)
+			if safe_id(string(cached[:]), account = true) {
+				account = strings.clone(string(cached[:]))
+				session.set_account_name(account)
+			}
+		}
+	}
 	defer delete(account)
 	if account == "" {return}
 	if _, ok := init_arena(&result.rows_arena); !ok {return}

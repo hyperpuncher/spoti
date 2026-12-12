@@ -8,7 +8,6 @@ import artwork "../artwork"
 import credential "../credential"
 import http "../http"
 import oauth "../oauth"
-import session "../session"
 import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
@@ -40,6 +39,7 @@ Request_Kind :: enum {
 	Devices,
 	Transfer,
 	Command,
+	Play_Context,
 	Player_State,
 	Auth, // result-only: the worker could not sign in
 	Release_Feed,
@@ -69,6 +69,8 @@ Request :: struct {
 	command:       Command, // Command; the player command to send
 	command_value: int, // Command; seek ms, volume percent or shuffle bit
 	command_state: string, // Command; worker frees, the repeat mode
+	context_uri:   string, // Play_Context; worker frees
+	play_uris:     [dynamic]string, // Play_Context; worker frees
 }
 
 Result :: struct {
@@ -198,6 +200,9 @@ free_request :: proc(request: Request) {
 	delete(request.device_id)
 	delete(request.command_state)
 	delete(request.revision)
+	delete(request.context_uri)
+	for u in request.play_uris {delete(u)}
+	delete(request.play_uris)
 }
 
 // Consumes an owned request, freeing it if the worker cannot accept it.
@@ -284,6 +289,9 @@ handle :: proc(
 	#partial switch request.kind {
 	case .Index:
 		if request.list == .Playlists && (request.offset == 0 || request.account != "") {
+			if request.account == "" {
+				if id, _, ok := fetch_me(tokens.access, reuse); ok {delete(id)}
+			}
 			result.page, result.status, result.ok = read_session_rootlist(
 				client,
 				streaming,
@@ -477,6 +485,15 @@ handle :: proc(
 			request.command,
 			request.command_value,
 			request.command_state,
+			reuse,
+		)
+	case .Play_Context:
+		result.status, result.ok = play_on_device(
+			tokens.access,
+			request.device_id,
+			request.context_uri,
+			request.item_uri,
+			request.play_uris[:],
 			reuse,
 		)
 	case .Player_State:
@@ -698,13 +715,10 @@ open_detail :: proc(client: ^Client, source: Source, id: string, preview: Entry)
 			_ = fetch_album_counts("", id, 0, warm.rows[:], nil, nil, cache_only = true)
 		}
 		if source == .Artist {
-			code := session.cached_country()
-			country := ""
-			if code != {} {country = string(code[:])}
 			warm.header_pending = !fetch_artist_overview(
 				"",
 				&warm,
-				country,
+				"",
 				nil,
 				nil,
 				cache_only = true,
@@ -907,6 +921,28 @@ transfer_to_device :: proc(client: ^Client, device_id: string, play: bool) -> bo
 // Queues one player command at the API-active device. Fire-and-forget:
 // the worker answers with a Command result that only reaches the log.
 // A full request channel drops the send, which throttles volume drags.
+// Starts playback of a context (album/playlist/artist + optional track offset)
+// or a list of track URIs on the target (or active) Connect device.
+play_context :: proc(
+	client: ^Client,
+	device_id, context_uri, offset_uri: string,
+	uris: []string = nil,
+) -> bool {
+	cloned_uris: [dynamic]string
+	if len(uris) > 0 {
+		cloned_uris = make([dynamic]string, 0, min(len(uris), 100))
+		for u in uris[:min(len(uris), 100)] {append(&cloned_uris, strings.clone(u))}
+	}
+	request := Request {
+		kind        = .Play_Context,
+		device_id   = strings.clone(device_id),
+		context_uri = strings.clone(context_uri),
+		item_uri    = strings.clone(offset_uri),
+		play_uris   = cloned_uris,
+	}
+	return queue_request(client, &request)
+}
+
 send_player_command :: proc(
 	client: ^Client,
 	command: Command,
@@ -1532,6 +1568,8 @@ apply :: proc(client: ^Client, result: Result) {
 			local.status,
 			local.ok,
 		)
+	case .Play_Context:
+		diagnostic.writef("library play_context status=%d ok=%v", local.status, local.ok)
 	case .Player_State:
 		client.player_state_pending = false
 		if local.ok || local.status == 204 {

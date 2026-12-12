@@ -2,7 +2,6 @@
 // rows include Spotify-owned playlists that the personal Web API omits.
 package library
 
-import ap "../ap"
 import session "../session"
 import "core:encoding/hex"
 import "core:fmt"
@@ -66,11 +65,11 @@ parse_rootlist :: proc(body: []u8, account: string, offset: int) -> (result: Pag
 	allocator, arena_ok := init_arena(&page.arena)
 	if !arena_ok {return}
 	defer if !ok {free_page(&page)}
-	contents, found, valid := ap.get_bytes(body, 5)
+	contents, found, valid := get_bytes(body, 5)
 	if !found || !valid {return}
-	position, present, readable := ap.get_number(contents, 1)
-	truncated, marked, decoded := ap.get_number(contents, 2)
-	total, total_found, total_valid := ap.get_number(body, 2)
+	position, present, readable := get_number(contents, 1)
+	truncated, marked, decoded := get_number(contents, 2)
+	total, total_found, total_valid := get_number(body, 2)
 	if !total_found ||
 	   !present ||
 	   !readable ||
@@ -84,7 +83,7 @@ parse_rootlist :: proc(body: []u8, account: string, offset: int) -> (result: Pag
 	metadata := make([dynamic][]u8, context.temp_allocator)
 	pos := 0
 	for pos < len(contents) {
-		field, wire, bytes, _, field_valid := ap.next_field(contents, &pos)
+		field, wire, bytes, _, field_valid := next_field(contents, &pos)
 		if !field_valid {return}
 		if field != 3 && field != 4 {continue}
 		if wire != 2 {return}
@@ -94,16 +93,16 @@ parse_rootlist :: proc(body: []u8, account: string, offset: int) -> (result: Pag
 	if len(items) != len(metadata) || truncated != 0 && len(items) == 0 {return}
 	page.items = make([dynamic]Entry, 0, len(items), allocator)
 	for item, index in items {
-		uri, has_uri, uri_valid := ap.get_bytes(item, 1)
+		uri, has_uri, uri_valid := get_bytes(item, 1)
 		if !has_uri || !uri_valid {return}
 		// Folder markers occupy positions but are not playlist cards.
 		if !strings.has_prefix(string(uri), "spotify:playlist:") {continue}
 		id := string(uri)[len("spotify:playlist:"):]
 		if len(id) != 22 || !safe_id(id) {return}
-		attributes, _, attr_valid := ap.get_bytes(metadata[index], 2)
-		owner, _, owner_valid := ap.get_bytes(metadata[index], 5)
-		length, _, length_valid := ap.get_number(metadata[index], 3)
-		status, _, status_valid := ap.get_number(metadata[index], 9)
+		attributes, _, attr_valid := get_bytes(metadata[index], 2)
+		owner, _, owner_valid := get_bytes(metadata[index], 5)
+		length, _, length_valid := get_number(metadata[index], 3)
+		status, _, status_valid := get_number(metadata[index], 9)
 		if !attr_valid ||
 		   !owner_valid ||
 		   !length_valid ||
@@ -132,20 +131,20 @@ parse_rootlist :: proc(body: []u8, account: string, offset: int) -> (result: Pag
 // Preserve the supplied artwork URL. Only spotify:image references are
 // converted to their equivalent HTTPS image address.
 playlist_attributes :: proc(body: []u8) -> (ref: Playlist_Ref, ok: bool) {
-	name, _, name_valid := ap.get_bytes(body, 1)
-	collaborative, _, collab_valid := ap.get_number(body, 4)
-	picture, _, picture_valid := ap.get_bytes(body, 3)
+	name, _, name_valid := get_bytes(body, 1)
+	collaborative, _, collab_valid := get_number(body, 4)
+	picture, _, picture_valid := get_bytes(body, 3)
 	if !name_valid || !collab_valid || !picture_valid {return}
 	ref.name, ref.collaborative = string(name), collaborative != 0
 	images := make([dynamic]Image, context.temp_allocator)
 	pos := 0
 	for pos < len(body) {
-		field, wire, bytes, _, valid := ap.next_field(body, &pos)
+		field, wire, bytes, _, valid := next_field(body, &pos)
 		if !valid {return}
 		if field == 12 {
 			if wire != 2 {return}
-			key, _, key_valid := ap.get_bytes(bytes, 1)
-			value, _, value_valid := ap.get_bytes(bytes, 2)
+			key, _, key_valid := get_bytes(bytes, 1)
+			value, _, value_valid := get_bytes(bytes, 2)
 			if !key_valid || !value_valid {return}
 			if string(key) == "header_image_url_desktop" &&
 			   strings.has_prefix(string(value), "https://") {
@@ -159,8 +158,8 @@ playlist_attributes :: proc(body: []u8) -> (ref: Playlist_Ref, ok: bool) {
 		}
 		if field != 13 {continue}
 		if wire != 2 || len(images) >= 32 {return}
-		target, _, target_valid := ap.get_bytes(bytes, 1)
-		url, _, url_valid := ap.get_bytes(bytes, 2)
+		target, _, target_valid := get_bytes(bytes, 1)
+		url, _, url_valid := get_bytes(bytes, 2)
 		if !target_valid || !url_valid {return}
 		address := string(url)
 		if strings.has_prefix(address, "spotify:image:") {

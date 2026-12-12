@@ -51,3 +51,26 @@ player_parse_reads_remote_playback_for_the_footer :: proc(t: ^testing.T) {
 	_, ok = parse_player_state(transmute([]u8)idle)
 	testing.expect(t, !ok, "a payload without an active device fails")
 }
+
+@(test)
+play_body_marshals_context_offset_and_track_list :: proc(t: ^testing.T) {
+	with_offset, ok1 := play_body("spotify:album:a1", "spotify:track:t2")
+	testing.expect(t, ok1)
+	testing.expect_value(
+		t,
+		string(with_offset),
+		`{"context_uri":"spotify:album:a1","offset":{"uri":"spotify:track:t2"}}`,
+	)
+
+	context_only, ok2 := play_body("spotify:playlist:p1", "")
+	testing.expect(t, ok2)
+	testing.expect_value(t, string(context_only), `{"context_uri":"spotify:playlist:p1"}`)
+
+	uris := [2]string{"spotify:track:t1", "spotify:track:t2"}
+	track_list, ok3 := play_body("", "", uris[:])
+	testing.expect(t, ok3)
+	testing.expect_value(t, string(track_list), `{"uris":["spotify:track:t1","spotify:track:t2"]}`)
+
+	_, ok4 := play_body("", "")
+	testing.expect(t, !ok4)
+}
