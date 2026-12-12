@@ -305,6 +305,25 @@ image_element :: proc(key: u64, size: f32, tint: ^sdl.Color = nil) {
 	)
 }
 
+LIKED_TILE_BG :: clay.Color{80, 56, 214, 255}
+
+liked_cover_element :: proc(textures: ^Textures, size, radius: f32) {
+	if clay.UI()(
+	{
+		layout = {
+			sizing = {width = clay.SizingFixed(size), height = clay.SizingFixed(size)},
+			childAlignment = {x = .Center, y = .Center},
+		},
+		backgroundColor = LIKED_TILE_BG,
+		cornerRadius = clay.CornerRadiusAll(radius),
+	},
+	) {
+		key := icon_key("liked-heart")
+		if textures.by_key[key] == nil {key = icon_key("heart-filled")}
+		if textures.by_key[key] != nil {image_element(key, math.round(size * 0.44))}
+	}
+}
+
 cover_element :: proc(textures: ^Textures, url: string, size, radius: f32) {
 	if len(url) == 0 || textures.by_key[cover_key(url)] == nil {
 		clay.UI()(

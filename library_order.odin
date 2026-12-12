@@ -49,13 +49,12 @@ sort_library_pages :: proc(client: ^library.Client, app_state: ^State, force: bo
 
 // Compare a detail page with its grid URI without building a temporary URI.
 detail_matches_uri :: proc(detail: library.Detail, uri: string) -> bool {
-	if detail.source == .Liked {return uri == ""}
 	return library.uri_is(uri, detail.source, detail.id)
 }
 
-// The grid URI for the open detail, or "" for Liked Songs.
+// The grid URI for the open detail.
 detail_card_uri :: proc(detail: library.Detail) -> string {
-	if detail.source == .Liked {return ""}
+	if detail.id == "" {return ""}
 	return strings.concatenate(
 		{library.SOURCE_URI_PREFIX[detail.source], detail.id},
 		context.temp_allocator,

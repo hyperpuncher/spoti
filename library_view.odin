@@ -340,7 +340,11 @@ library_card :: proc(
 		cornerRadius = clay.CornerRadiusAll(10 * d),
 	},
 	) {
-		cover_element(textures, entry.image, cover_size, 8 * d)
+		if entry.uri == library.LIKED_SONGS_URI {
+			liked_cover_element(textures, cover_size, 8 * d)
+		} else {
+			cover_element(textures, entry.image, cover_size, 8 * d)
+		}
 		if pinned {
 			if clay.UI(clay.ID("card_pin", index))(
 			{
@@ -924,7 +928,7 @@ track_table :: proc(
 		visual_count,
 		ui_state,
 		d,
-		detail.source == .Playlist,
+		detail.source == .Playlist || detail.source == .Liked,
 	)
 	if clay.UI()(
 	{
@@ -1603,7 +1607,11 @@ detail_hero :: proc(
 			},
 		},
 		) {
-			cover_element(textures, cover, hero_cover, 10 * d)
+			if detail.source == .Liked {
+				liked_cover_element(textures, hero_cover, 10 * d)
+			} else {
+				cover_element(textures, cover, hero_cover, 10 * d)
+			}
 		}
 		if clay.UI()(
 		{
@@ -1795,7 +1803,7 @@ detail_page :: proc(
 					d,
 				)
 			}
-			if client.detail.source == .Playlist {
+			if client.detail.source == .Playlist || client.detail.source == .Liked {
 				icon_button(
 					"hero_pin",
 					view.pinned ? "pin-filled" : "pin-off",
@@ -1805,7 +1813,7 @@ detail_page :: proc(
 					d,
 				)
 			}
-			if has_library_actions {
+			if detail.source != .Radio {
 				icon_button(
 					"hero_copy_link",
 					"link",

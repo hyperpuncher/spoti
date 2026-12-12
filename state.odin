@@ -120,6 +120,7 @@ sanitize_state :: proc(app_state: ^State) {
 	prune_strings(&app_state.recent, MAX_RECENT)
 	clear_unless_uri(
 		&app_state.last_collection,
+		"spotify:collection:",
 		"spotify:playlist:",
 		"spotify:album:",
 		"spotify:artist:",
@@ -134,7 +135,13 @@ sanitize_state :: proc(app_state: ^State) {
 	clear_unless_uri(&played.album_uri, "spotify:album:")
 	cap_string(&played.first_artist, 256)
 	clear_unless_uri(&played.artist_uri, "spotify:artist:")
-	clear_unless_uri(&played.collection, "spotify:playlist:", "spotify:album:", "spotify:artist:")
+	clear_unless_uri(
+		&played.collection,
+		"spotify:collection:",
+		"spotify:playlist:",
+		"spotify:album:",
+		"spotify:artist:",
+	)
 	valid_queue := played.queue_index >= 0 && played.queue_index < len(played.queue)
 	for &item in played.queue {
 		cap_string(&item.name, 256)

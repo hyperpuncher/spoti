@@ -8,7 +8,7 @@ import ui "ui"
 import clay "vendor/clay"
 import sdl "vendor:sdl3"
 
-MENU_ITEMS_MAX :: 6
+MENU_ITEMS_MAX :: 7
 
 Menu_Item :: enum {
 	Pin,
@@ -17,6 +17,8 @@ Menu_Item :: enum {
 	Play,
 	Add_To_Queue,
 	Save_Album,
+	Save_Track,
+	Remove_Saved_Track,
 	Song_Radio,
 	Pick_Sort,
 	Add_To_Playlist,
@@ -150,8 +152,11 @@ open_track_menu :: proc(
 	track: int,
 	uri: string,
 	removable: bool = false,
+	in_liked: bool = false,
 ) {
 	open_context_menu(menu, point, uri, track, clay.ID("track_row", u32(track)))
+	liked_entry :=
+		in_liked ? Menu_Entry{.Remove_Saved_Track, "Remove from Liked Songs"} : Menu_Entry{.Save_Track, "Save to Liked Songs"}
 	playlist_entry := Menu_Entry{.Add_To_Playlist, "Add to playlist"}
 	if removable {playlist_entry = {.Remove_From_Playlist, "Remove from playlist"}}
 	set_menu(
@@ -160,6 +165,7 @@ open_track_menu :: proc(
 			{.Play, "Play"},
 			{.Add_To_Queue, "Add to queue"},
 			{.Song_Radio, "Go to song radio"},
+			liked_entry,
 			playlist_entry,
 			{.Copy_Link, "Copy link"},
 			{.Open_In_Spotify, "Open in Spotify"},
@@ -176,7 +182,19 @@ open_link_menu :: proc(
 	target: clay.ElementId = {},
 ) {
 	open_context_menu(menu, point, uri, target = target)
-	if strings.has_prefix(uri, "spotify:track:") || strings.has_prefix(uri, "spotify:album:") {
+	if strings.has_prefix(uri, "spotify:track:") {
+		set_menu(
+			menu,
+			[]Menu_Entry {
+				{.Add_To_Queue, "Add to queue"},
+				{.Song_Radio, "Go to song radio"},
+				{.Save_Track, "Save to Liked Songs"},
+				{.Add_To_Playlist, "Add to playlist"},
+				{.Copy_Link, "Copy link"},
+				{.Open_In_Spotify, "Open in Spotify"},
+			},
+		)
+	} else if strings.has_prefix(uri, "spotify:album:") {
 		set_menu(
 			menu,
 			[]Menu_Entry {
@@ -186,10 +204,6 @@ open_link_menu :: proc(
 				{.Open_In_Spotify, "Open in Spotify"},
 			},
 		)
-		if strings.has_prefix(uri, "spotify:track:") {
-			menu.entries[menu.count] = {.Song_Radio, "Go to song radio"}
-			menu.count += 1
-		}
 	} else {
 		set_menu(
 			menu,
@@ -305,6 +319,7 @@ PICKER_MAX_HEIGHT :: 360
 rebuild_picker_items :: proc(menu: ^Context_Menu, client: ^library.Client) {
 	clear(&menu.picker_items)
 	for entry in client.pages[.Playlists].items {
+		if !strings.has_prefix(entry.uri, "spotify:playlist:") {continue}
 		editable := len(client.me_id) == 0 || entry.owner_id == client.me_id || entry.collaborative
 		if editable {append(&menu.picker_items, entry)}
 	}
@@ -567,7 +582,14 @@ open_menu_at :: proc(
 			client.detail.source == .Playlist &&
 			(len(client.detail.owner_id) > 0 && client.detail.owner_id == client.me_id ||
 					client.detail.collaborative)
-		open_track_menu(menu, point, slot, client.detail.rows[slot].uri, removable)
+		open_track_menu(
+			menu,
+			point,
+			slot,
+			client.detail.rows[slot].uri,
+			removable,
+			in_liked = client.detail.source == .Liked,
+		)
 		return
 	}
 	for index in visible.cards.first ..< visible.cards.last {
@@ -583,13 +605,16 @@ open_menu_at :: proc(
 	menu.open = false
 }
 
-// Maps a Spotify URI to its web URL without ever logging it. Empty for a URI
-// that has no open.spotify.com page, like the Liked Songs collection.
+// Maps a Spotify URI to its web URL without ever logging it.
 spotify_web_url :: proc(uri: string, allocator := context.allocator) -> string {
 	// spotify:<kind>:<id> maps to open.spotify.com/<kind>/<id>.
 	if !strings.has_prefix(uri, "spotify:") {return ""}
 	kind, _, id := strings.partition(uri[len("spotify:"):], ":")
-	if kind != "playlist" && kind != "album" && kind != "artist" && kind != "track" {return ""}
+	switch kind {
+	case "playlist", "album", "artist", "track", "collection":
+	case:
+		return ""
+	}
 	if len(id) == 0 {return ""}
 	return fmt.aprintf("https://open.spotify.com/%s/%s", kind, id, allocator = allocator)
 }

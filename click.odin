@@ -116,6 +116,10 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 							!release_feed_saved(&app.library_client, release),
 						)
 					}
+				case .Save_Track:
+					_ = library.toggle_track_like(&app.library_client, app.menu.uri, true)
+				case .Remove_Saved_Track:
+					_ = library.toggle_track_like(&app.library_client, app.menu.uri, false)
 				case .Play:
 					if release := release_feed_find(&app.library_client, app.menu.uri);
 					   app.menu.track < 0 && release != nil {

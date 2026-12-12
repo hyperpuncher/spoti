@@ -53,6 +53,7 @@ ICON_NAMES :: []string {
 	"external-link",
 	"radio",
 	"user",
+	"heart-filled",
 }
 
 // Tint lives in the texture color mod, not the pixels, so a theme switch
@@ -158,15 +159,29 @@ load_icons :: proc(state: ^ui.State, textures: ^Textures) {
 		bytes, read_error := os.read_entire_file_from_path(path, context.allocator)
 		delete(path)
 		if read_error != nil {continue}
-		image, decoded := artwork.decode(bytes, svg_size = size)
-		delete(bytes)
-		if !decoded {continue}
-		texture := ui.create_texture(state, image)
-		if texture != nil {
-			key := icon_key(name)
-			if old := textures.by_key[key]; old != nil {sdl.DestroyTexture(old)}
-			textures.by_key[key] = texture
+		defer delete(bytes)
+		upload_svg_icon(state, textures, bytes, name, size)
+		if name == "heart-filled" {
+			tile_size := clamp(int(math.ceil(128 * ui.scale(state))), 128, 256)
+			upload_svg_icon(state, textures, bytes, "liked-heart", tile_size)
 		}
-		artwork.free_image(&image)
 	}
+}
+
+@(private)
+upload_svg_icon :: proc(
+	state: ^ui.State,
+	textures: ^Textures,
+	bytes: []u8,
+	name: string,
+	size: int,
+) {
+	image, decoded := artwork.decode(bytes, svg_size = size)
+	if !decoded {return}
+	defer artwork.free_image(&image)
+	texture := ui.create_texture(state, image)
+	if texture == nil {return}
+	key := icon_key(name)
+	if old := textures.by_key[key]; old != nil {sdl.DestroyTexture(old)}
+	textures.by_key[key] = texture
 }

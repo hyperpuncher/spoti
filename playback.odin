@@ -437,6 +437,14 @@ app_library_result :: proc(result: ^library.Result, user_data: rawptr) {
 		app.remote_control = true
 		app_probe_remote(app)
 		_ = library.refresh_devices(&app.library_client)
+	case .Like:
+		if result.source == .Liked {
+			if result.ok {
+				show_toast(app, result.liked ? "Saved to Liked Songs" : "Removed from Liked Songs")
+			} else {
+				show_toast(app, "Couldn't update Liked Songs")
+			}
+		}
 	case .Play_Context:
 		if !result.ok {
 			show_toast(app, "Couldn't start playback")

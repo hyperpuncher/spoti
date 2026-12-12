@@ -22,7 +22,9 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				if index := grid_card_at(frame.display_page, visible.cards, frame.mouse);
 				   index >= 0 {
 					entry := frame.display_page.items[index]
-					if strings.has_prefix(entry.uri, "spotify:playlist:") {
+					if entry.uri == library.LIKED_SONGS_URI {
+						_ = library.toggle_track_like(&app.library_client, app.drag_uri, true)
+					} else if strings.has_prefix(entry.uri, "spotify:playlist:") {
 						_ = library.queue_playlist_write(
 							&app.library_client,
 							entry.uri[len("spotify:playlist:"):],
