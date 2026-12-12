@@ -1655,7 +1655,7 @@ layout :: proc(
 		scrollbar("library_grid", "library_scrollbar", d)
 		if detail_rows_shown {scrollbar("detail_rows", "detail_scrollbar", d)}
 		if queue_rows_shown {scrollbar("queue_rows", "queue_scrollbar", d)}
-		context_menu(view.menu, textures, ui_state, viewport_width, viewport_height, d)
+		context_menu(view.menu, ui_state, viewport_width, viewport_height, d)
 		device_panel(view, textures, d)
 		drag_ghost(view, d)
 		toast_banner(view, d)

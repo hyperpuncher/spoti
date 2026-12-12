@@ -98,10 +98,6 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 					}
 					app.order_dirty = true
 					app.state_dirty = true
-				case .Pick_Sort:
-					app.app_state.sort[app.filter] = app.menu.sorts[index]
-					app.order_dirty = true
-					app.state_dirty = true
 				case .Copy_Link:
 					copy_link(app, app.menu.uri)
 				case .Open_In_Spotify:
@@ -266,7 +262,10 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		} else if hit("sidebar_handle", frame.mouse_click) {
 			app.resizing = true
 		} else if hit("sort_button", frame.mouse_click) {
-			open_sort_menu(&app.menu, frame.mouse_click, app.app_state.sort[app.filter])
+			app.app_state.sort[app.filter] =
+				app.app_state.sort[app.filter] == .Default ? .Played : .Default
+			app.order_dirty = true
+			app.state_dirty = true
 		} else if hit("setup_field", frame.mouse_click) {
 			app_input_click(app, frame)
 		} else if hit("setup_redirect", frame.mouse_click) {

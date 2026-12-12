@@ -62,7 +62,6 @@ floating_picker_panels_keep_rows_bounded :: proc(t: ^testing.T) {
 		picker := Context_Menu {
 			open         = true,
 			count        = 1,
-			selected     = -1,
 			picker_open  = true,
 			picker_items = playlists,
 		}
@@ -80,7 +79,7 @@ floating_picker_panels_keep_rows_bounded :: proc(t: ^testing.T) {
 						)
 				}
 				clay.BeginLayout()
-				context_menu(&picker, &textures, nil, 1280, 820, d)
+				context_menu(&picker, nil, 1280, 820, d)
 				commands := clay.EndLayout(0)
 				testing.expect(t, commands.length < 150)
 			}

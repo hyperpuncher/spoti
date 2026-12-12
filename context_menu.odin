@@ -20,7 +20,6 @@ Menu_Item :: enum {
 	Save_Track,
 	Remove_Saved_Track,
 	Song_Radio,
-	Pick_Sort,
 	Add_To_Playlist,
 	Remove_From_Playlist,
 	Local_Playback,
@@ -41,8 +40,6 @@ Context_Menu :: struct {
 	uri:          string, // owned clone of the target
 	entries:      [MENU_ITEMS_MAX]Menu_Entry,
 	count:        int,
-	selected:     int, // check-marked row, or -1
-	sorts:        [4]Sort, // sort payload per row for Pick_Sort
 	picker_open:  bool, // the nested add-to-playlist submenu is showing
 	picker_items: [dynamic]library.Entry, // reused, owned; the editable playlists
 }
@@ -51,8 +48,6 @@ free_context_menu :: proc(menu: ^Context_Menu) {
 	delete(menu.uri)
 	delete(menu.picker_items)
 	menu^ = {}
-	// Only the sort picker marks a row; the others must not draw a check.
-	menu.selected = -1
 }
 
 set_menu :: proc(menu: ^Context_Menu, entries: []Menu_Entry) {
@@ -81,8 +76,7 @@ context_menu_metrics :: proc(
 		}
 		widest = max(widest, f32(len(label)) * 7 * d)
 	}
-	reserve := menu.selected >= 0 && menu.selected < menu.count
-	width = widest + (32 + (reserve ? 22 : 0)) * d
+	width = widest + 32 * d
 	height = f32(12 + menu.count * 32 + max(0, menu.count - 1) * 2) * d
 	return
 }
@@ -245,23 +239,8 @@ open_account_menu :: proc(menu: ^Context_Menu, anchor: clay.BoundingBox, d: f32)
 	)
 }
 
-// Library sort picker for a tab. The current sort carries a check; the tab
-// itself comes from the sidebar filter when an item is picked.
-open_sort_menu :: proc(menu: ^Context_Menu, point: sdl.FPoint, current: Sort) {
-	options := [2]Sort{.Default, .Played}
-	open_context_menu(menu, point)
-	for option in options {
-		index := menu.count
-		menu.entries[index] = {.Pick_Sort, sort_name(option)}
-		menu.sorts[index] = option
-		if option == current {menu.selected = index}
-		menu.count += 1
-	}
-}
-
 context_menu :: proc(
 	menu: ^Context_Menu,
-	textures: ^Textures,
 	state: ^ui.State,
 	viewport_width, viewport_height, d: f32,
 ) {
@@ -280,9 +259,6 @@ context_menu :: proc(
 		cornerRadius = clay.CornerRadiusAll(8 * d),
 	},
 	) {
-		// Only the sort picker marks a row, so only it reserves the gutter;
-		// every other menu fits its labels exactly.
-		reserve := menu.selected >= 0 && menu.selected < menu.count
 		for index in 0 ..< menu.count {
 			hovered := hover(clay.ID("menu_item", u32(index)))
 			if clay.UI(clay.ID("menu_item", u32(index)))(
@@ -290,18 +266,12 @@ context_menu :: proc(
 				layout = {
 					sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(32 * d)},
 					padding = {left = u16(10 * d), right = u16(10 * d)},
-					childGap = u16(8 * d),
 					childAlignment = {y = .Center},
 				},
 				backgroundColor = hovered ? theme.hover : clay.Color{},
 				cornerRadius = clay.CornerRadiusAll(5 * d),
 			},
 			) {
-				if index == menu.selected {
-					icon_element(textures, "check", .White, 14 * d)
-				} else if reserve {
-					if clay.UI()({layout = {sizing = {width = clay.SizingFixed(14 * d)}}}) {}
-				}
 				clay.Text(menu.entries[index].label, {fontSize = 14, textColor = theme.text})
 			}
 		}
