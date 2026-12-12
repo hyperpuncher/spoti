@@ -157,6 +157,7 @@ Client :: struct {
 	write_name:            string, // owned; playlist name for the toast
 	write_removed:         bool, // last write removed an item rather than added one
 	stale_playlist:        string, // owned; a playlist changed by a write, re-fetched on open
+	stale_liked:           bool, // Liked Songs changed by a track like/unlike, re-fetched on open
 	release_feed:          Release_Feed,
 	// Optional; workers call it after each send so an idle UI wakes at once.
 	wake:                  proc "c" (_: rawptr),
@@ -362,7 +363,9 @@ handle :: proc(
 				read_album_counts(client, streaming, request.id, 0, detail.rows[:], reuse)
 			}
 			detail.liked = request.saved
-			if !request.saved && time.since(client.saved_at) >= 0 {
+			if !request.saved &&
+			   request.source not_in (bit_set[Source]{.Liked, .Radio}) &&
+			   time.since(client.saved_at) >= 0 {
 				liked, known := false, false
 				if ensure_tokens(client, tokens) == 200 {
 					liked, known = fetch_saved(tokens.access, request.source, request.id, reuse)
@@ -403,13 +406,17 @@ handle :: proc(
 			detail.next_offset, detail.has_more = next, more
 		}
 	case .Like:
-		uri := library_uri(request.source, request.id)
-		defer delete(uri)
+		uri :=
+			request.item_uri != "" ? request.item_uri : library_uri(request.source, request.id, context.temp_allocator)
 		result.status, result.ok = set_saved(tokens.access, uri, request.liked, reuse)
-		if kind, known := source_kind(request.source); result.ok && known {
-			address := index_address(kind)
-			defer delete(address)
-			cache_remove("api", address)
+		if result.ok {
+			if request.source == .Liked {
+				invalidate_detail_page_cache(.Liked, LIKED_SONGS_ID, 0)
+			} else if kind, known := source_kind(request.source); known {
+				address := index_address(kind)
+				defer delete(address)
+				cache_remove("api", address)
+			}
 		}
 	case .More:
 		allocator, arena_ok := init_arena(&result.rows_arena)
@@ -619,6 +626,7 @@ start :: proc(client: ^Client) -> (ok: bool) {
 			destination := &client.pages[kind]
 			free_page(destination)
 			destination^ = page
+			if kind == .Playlists {ensure_liked_songs_card(destination)}
 			client.pages_dirty[kind] = true
 		}
 		client.pending[kind] = true
@@ -680,16 +688,17 @@ more :: proc(client: ^Client, kind: Kind) {
 open_detail :: proc(client: ^Client, source: Source, id: string, preview: Entry) -> bool {
 	if len(id) == 0 || source == .Radio && !valid_radio_id(id) {return false}
 	client.release_feed.open = false
-	// A playlist changed by an add or remove re-fetches in the background, but
-	// still opens from the buffer or warm cache so the list never blanks.
-	stale := source == .Playlist && id == client.stale_playlist
-	if len(client.stale_playlist) > 0 && !stale {
+	// A playlist or Liked Songs changed by a write re-fetches in the background,
+	// while still opening from warm cache so the list never blanks.
+	playlist_stale := source == .Playlist && id == client.stale_playlist
+	stale := playlist_stale || source == .Liked && client.stale_liked
+	if len(client.stale_playlist) > 0 && !playlist_stale {
 		delete(client.stale_playlist)
 		client.stale_playlist = ""
 	}
 	// A page left minutes ago reopens with its rows in place: no request,
 	// no paging chain, and the banked scroll offset applies at once.
-	if detail_buffer_take(client, source, id, preview) {return true}
+	if !stale && detail_buffer_take(client, source, id, preview) {return true}
 	request := Request {
 		kind    = .Detail,
 		source  = source,
@@ -979,17 +988,54 @@ like_pending :: proc(client: ^Client, source: Source, id: string) -> bool {
 }
 
 // A Like result updates the detail and library after confirmation.
-toggle_like :: proc(client: ^Client, source: Source, id: string, liked: bool) -> bool {
+toggle_like :: proc(
+	client: ^Client,
+	source: Source,
+	id: string,
+	liked: bool,
+	item_uri: string = "",
+) -> bool {
 	if source == .Radio || len(id) == 0 || like_pending(client, source, id) {return false}
 	request := Request {
-		kind   = .Like,
-		source = source,
-		id     = strings.clone(id),
-		liked  = liked,
+		kind     = .Like,
+		source   = source,
+		id       = strings.clone(id),
+		item_uri = strings.clone(item_uri),
+		liked    = liked,
 	}
 	queue_request(client, &request) or_return
 	append(&client.likes_pending, {source, strings.clone(id)})
 	return true
+}
+
+// Save or remove one track in Liked Songs via /v1/me/library.
+toggle_track_like :: proc(client: ^Client, track_uri: string, liked: bool) -> bool {
+	if !strings.has_prefix(track_uri, "spotify:track:") {return false}
+	id := track_uri[len("spotify:track:"):]
+	if !safe_id(id) {return false}
+	return toggle_like(client, .Liked, id, liked, track_uri)
+}
+
+// Keeps the synthetic Liked Songs card in the Playlists grid so it opens,
+// pins, and restores like any other playlist.
+ensure_liked_songs_card :: proc(page: ^Page) {
+	for entry in page.items {
+		if entry.uri == LIKED_SONGS_URI {return}
+	}
+	allocator, arena_ok := init_arena(&page.arena)
+	if !arena_ok {return}
+	if page.items.allocator.procedure == nil {page.items.allocator = allocator}
+	inject_at(
+		&page.items,
+		0,
+		Entry {
+			name = strings.clone("Liked Songs", allocator),
+			uri = strings.clone(LIKED_SONGS_URI, allocator),
+			subtitle = strings.clone("Playlist", allocator),
+			saved = true,
+			library_order = min(int) / 2,
+		},
+	)
 }
 
 // Queues a Connect device list refresh. The worker answers with a
@@ -1341,6 +1387,7 @@ apply :: proc(client: ^Client, result: Result) {
 			free_page(destination)
 			destination^ = local.page // arena ownership moves to the client
 			local.page = {}
+			if i == .Playlists {ensure_liked_songs_card(destination)}
 		} else {
 			// Grow in the owned arena without moving existing strings.
 			allocator, arena_ok := init_arena(&destination.arena)
@@ -1415,6 +1462,7 @@ apply :: proc(client: ^Client, result: Result) {
 			delete(client.stale_playlist)
 			client.stale_playlist = ""
 		}
+		if client.detail.source == .Liked {client.stale_liked = false}
 	case .Like:
 		for pending, index in client.likes_pending {
 			if pending.source != local.source || pending.id != local.id {continue}
@@ -1428,6 +1476,14 @@ apply :: proc(client: ^Client, result: Result) {
 			return
 		}
 		diagnostic.result("like", true, local.status, 0, 0, false)
+		if local.source == .Liked {
+			client.stale_liked = true
+			if client.prev_detail.source == .Liked {free_detail(&client.prev_detail)}
+			if !local.liked && client.detail.source == .Liked {
+				_ = remove_detail_row(client, local.item_uri)
+			}
+			return
+		}
 		if local.source == client.detail.source && local.id == client.detail.id {
 			client.detail.liked = local.liked
 		}

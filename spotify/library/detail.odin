@@ -22,9 +22,11 @@ Source :: enum {
 	Radio,
 }
 
-// Liked Songs has no card URI.
+LIKED_SONGS_ID :: "tracks"
+LIKED_SONGS_URI :: "spotify:collection:tracks"
+
 SOURCE_URI_PREFIX := [Source]string {
-	.Liked    = "",
+	.Liked    = "spotify:collection:",
 	.Playlist = "spotify:playlist:",
 	.Album    = "spotify:album:",
 	.Artist   = "spotify:artist:",
@@ -39,7 +41,7 @@ split_uri :: proc(uri: string) -> (source: Source, id: string, ok: bool) {
 	return
 }
 
-// True when uri names the collection source and id. Liked never matches.
+// True when uri names the collection source and id.
 uri_is :: proc(uri: string, source: Source, id: string) -> bool {
 	prefix := SOURCE_URI_PREFIX[source]
 	return prefix != "" && strings.has_prefix(uri, prefix) && uri[len(prefix):] == id
@@ -377,6 +379,7 @@ fetch_detail :: proc(
 		free_detail(&detail)
 		return {}, -1, false
 	case .Liked:
+		detail.id = strings.clone(LIKED_SONGS_ID, allocator)
 		detail.label = strings.clone("Playlist", allocator)
 		detail.name = strings.clone("Liked Songs", allocator)
 		detail.subtitle = strings.clone("Your saved songs", allocator)
@@ -514,10 +517,6 @@ fetch_detail :: proc(
 	detail.has_more = has_more
 	detail_set_page_loaded(&detail, 0, len(detail.rows), detail.total, allocator)
 	detail.rows_version = 1
-	if source == .Liked && len(detail.rows) > 0 {
-		detail.image = strings.clone(detail.rows[0].image, allocator)
-		detail.image_small = strings.clone(detail.rows[0].image_small, allocator)
-	}
 	return detail, 200, true
 }
 
@@ -627,7 +626,7 @@ track_page_address :: proc(
 	switch source {
 	case .Liked:
 		address = fmt.aprintf(
-			"https://api.spotify.com/v1/me/tracks?limit=50&offset=%d&fields=total,offset,next,items(track(%s))",
+			"https://api.spotify.com/v1/me/tracks?limit=50&offset=%d&fields=total,offset,next,items(added_at,track(%s))",
 			offset,
 			TRACK_FIELDS,
 		)
@@ -699,7 +698,7 @@ parse_track_rows :: proc(
 		when T == Track_Ref {ref = item} else when T == Saved_Track {ref = item.track} else {ref = item.item}
 		row, valid := track_row(ref, allocator)
 		if !valid {continue}
-		when T == Playlist_Item {
+		when T == Playlist_Item || T == Saved_Track {
 			if at, consumed := time.rfc3339_to_time_utc(item.added_at);
 			   consumed == len(item.added_at) && consumed > 0 {
 				row.added_at = max(0, time.time_to_unix(at) * 1000)
@@ -866,7 +865,7 @@ safe_id :: proc(id: string, account := false) -> bool {
 // Songs has no membership to check. Spotify IDs are alphanumeric, but the
 // full URI still rides percent-encoded in the query string.
 library_uri :: proc(source: Source, id: string, allocator := context.allocator) -> string {
-	if !safe_id(id) || source == .Liked || source == .Radio {return ""}
+	if !safe_id(id) || source in (bit_set[Source]{.Liked, .Radio}) {return ""}
 	return strings.concatenate({SOURCE_URI_PREFIX[source], id}, allocator)
 }
 

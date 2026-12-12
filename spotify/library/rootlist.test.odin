@@ -54,7 +54,8 @@ initial_session_list_reaches_the_library_without_freeing_its_account_early :: pr
 		},
 	)
 	testing.expect_value(t, client.pages[.Playlists].account, "fixture")
-	testing.expect_value(t, client.pages[.Playlists].items[0].name, "Release Radar")
+	testing.expect_value(t, client.pages[.Playlists].items[0].name, "Liked Songs")
+	testing.expect_value(t, client.pages[.Playlists].items[1].name, "Release Radar")
 
 	// Later requests own their account string. The reader only borrows it.
 	account := strings.clone("fixture")

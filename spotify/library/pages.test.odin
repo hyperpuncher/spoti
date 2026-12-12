@@ -141,3 +141,27 @@ malformed_and_unsafe_responses_are_rejected :: proc(t: ^testing.T) {
 	testing.expect(t, !safe_id("../../etc/passwd"))
 	testing.expect(t, !safe_id("a b"))
 }
+
+@(test)
+liked_songs_parses_added_at_and_resolves_collection_uri :: proc(t: ^testing.T) {
+	source, id, valid := split_uri(LIKED_SONGS_URI)
+	testing.expect(t, valid && source == .Liked && id == LIKED_SONGS_ID)
+	testing.expect(t, uri_is(LIKED_SONGS_URI, .Liked, LIKED_SONGS_ID))
+	testing.expect_value(t, library_uri(.Liked, LIKED_SONGS_ID), "")
+
+	arena: virtual.Arena
+	if virtual.arena_init_growing(&arena) != nil {testing.fail_now(t, "arena")}
+	defer virtual.arena_destroy(&arena)
+	body := `{"items":[{"added_at":"2026-10-01T12:00:00Z","track":{"name":"Liked Track","uri":"spotify:track:1TifAMm1r1MascYZ5xGiQk","duration_ms":210000,"artists":[{"name":"A"}],"album":{"name":"Alb","uri":"spotify:album:alb1","images":[{"url":"https://i.scdn.co/image/a","width":300}]}}}],"offset":0,"total":1}`
+	rows, total, next, more, status, ok := parse_track_rows(
+		Saved_Track,
+		transmute([]u8)body,
+		virtual.arena_allocator(&arena),
+	)
+	testing.expect(t, ok && status == 200 && total == 1 && next == 1 && !more)
+	if testing.expect_value(t, len(rows), 1) {
+		testing.expect_value(t, rows[0].name, "Liked Track")
+		testing.expect(t, rows[0].added_at > 0)
+		testing.expect_value(t, rows[0].album_uri, "spotify:album:alb1")
+	}
+}

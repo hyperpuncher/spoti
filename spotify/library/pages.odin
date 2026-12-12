@@ -153,7 +153,8 @@ Playlist_Ref :: struct {
 }
 
 Saved_Track :: struct {
-	track: Track_Ref,
+	added_at: string,
+	track:    Track_Ref,
 }
 
 Playlist_Item :: struct {
