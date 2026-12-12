@@ -94,11 +94,9 @@ reopened_queue_continues_after_the_same_duplicate_track :: proc(t: ^testing.T) {
 	app_restore_play_queue(&app)
 	if !testing.expect_value(t, len(app.play_queue), 4) {return}
 	testing.expect_value(t, app.play_index, 2)
-	testing.expect_value(t, app.queue_rows, 3)
-	testing.expect_value(t, app.play_queue[app.play_index].order, 0)
 	testing.expect_value(t, app.queue_detail, "spotify:playlist:playing")
 	testing.expect_value(t, app.app_state.last_collection, "spotify:album:browsed")
-	testing.expect(t, app.shuffle && app.queue_restore_pending)
+	testing.expect(t, app.shuffle)
 	// Restore moves ownership; encoding borrows the live queue without retaining it.
 	testing.expect_value(t, len(app.app_state.last_played.queue), 0)
 	view := app.app_state
@@ -115,13 +113,10 @@ reopened_queue_continues_after_the_same_duplicate_track :: proc(t: ^testing.T) {
 	testing.expect_value(t, app.play_queue[2].artist_links[0].uri, "spotify:artist:original")
 	selected, cover: string
 	defer {delete(selected); delete(cover)}
-	testing.expect(t, advance_play_item(app.play_queue[:], &app.play_index, 1, &selected, &cover))
+	testing.expect(t, select_play_item(app.play_queue[:], app.play_index + 1, &selected, &cover))
+	app.play_index += 1
 	testing.expect_value(t, selected, "spotify:track:next")
-	testing.expect(t, !advance_play_item(app.play_queue[:], &app.play_index, 1, &selected, &cover))
-	app.play_index = reorder_play_queue(app.play_queue[:], app.play_index, false)
-	testing.expect_value(t, app.play_index, 1)
-	testing.expect_value(t, app.play_queue[app.play_index].uri, "spotify:track:next")
-	for item, index in app.play_queue {testing.expect_value(t, item.order, index)}
+	testing.expect(t, !select_play_item(app.play_queue[:], app.play_index + 1, &selected, &cover))
 }
 
 @(test)

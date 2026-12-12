@@ -1,5 +1,5 @@
 // Minimal crash breadcrumbs plus structured dev logging. Callers must never
-// include credentials, URLs, Spotify IDs, audio keys, or response bodies.
+// include credentials, URLs, Spotify IDs, API keys, or response bodies.
 // HTTP lines carry a sanitized endpoint shape (host plus alphabetic path
 // segments, IDs and query dropped except paging offsets), a status code,
 // byte count and duration. Pass -v for per-request cover lines.

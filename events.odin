@@ -1,5 +1,6 @@
 package main
 
+import "core:fmt"
 import "core:strings"
 import edit "core:text/edit"
 import "core:time"
@@ -42,15 +43,15 @@ app_waiting_on_workers :: proc(app: ^App) -> bool {
 		client.devices_pending ||
 		client.transfer_pending ||
 		client.release_feed.pending ||
-		app.connect_client.worker != nil ||
-		app.preload_worker != nil \
+		app.soloist_client.worker != nil \
 	)
 }
 
 // Event wait plus the drain switch. Fills the frame flags the later stages
 // read and reports whether anything arrived plus whether fades animate.
 app_events :: proc(app: ^App, frame: ^Frame) -> (bool, bool) {
-	input_limit := app.library_client.state == .Missing_Client_ID ? 64 : 512
+	input_limit :=
+		app.library_client.state == .Missing_Client_ID || app.soloist_setup_open ? 256 : 512
 	event: sdl.Event
 	wait_ms: i32 = -1 // no redraw while idle; SDL events wake the window
 	fades_animating := false
@@ -80,24 +81,16 @@ app_events :: proc(app: ^App, frame: ^Frame) -> (bool, bool) {
 		wait_ms = 40
 	}
 	now := sdl.GetTicksNS()
-	// Only steady playback uses 30 fps. Count from the last layout start,
-	// so rendering and presentation time are part of the frame budget.
-	// The loop also feeds the audio stream, so it ticks while hidden too.
-	if app.stage == .Playing {
+	// Only steady visible playback uses 30 fps for the progress bar.
+	if app.stage == .Playing && window_visible(&app.state) {
 		if now - app.playback_tick >= PLAYBACK_FRAME_NS {app.playback_tick = now}
 		wait_until(&wait_ms, now, max(app.last, app.playback_tick) + PLAYBACK_FRAME_NS)
 	}
-	// Playback state changes arrive through the decoder queue, not events.
-	if app.worker != nil &&
-	   app.stage != .Playing &&
-	   app.stage != .Paused {wait_until(&wait_ms, now, now + 40_000_000)}
 	if app.remote_control {wait_until(&wait_ms, now, app.remote_polled_at + REMOTE_POLL_NS)}
 	if len(app.toast) > 0 {wait_until(&wait_ms, now, app.toast_until)}
 	// These deadlines change what the frame shows, so reaching one redraws.
 	show_at := max(u64)
 	if app.fx_next_frame != 0 {show_at = app.fx_next_frame}
-	// A settling Connect state is sent from the frame loop.
-	if app.connect_settle_at != 0 {show_at = min(show_at, app.connect_settle_at)}
 	if app.remote_volume_pending {show_at = min(show_at, app.remote_volume_at)}
 	if app.search_pending {show_at = min(show_at, app.search_deadline)}
 	// Wall-clock deadlines count only while they are still ahead.
@@ -148,6 +141,10 @@ app_events :: proc(app: ^App, frame: ^Frame) -> (bool, bool) {
 				if event.key.key == sdl.K_ESCAPE && app.menu.open {
 					free_context_menu(&app.menu)
 					app.pending_redraw = true
+					break
+				}
+				if event.key.key == sdl.K_ESCAPE && app.soloist_setup_open {
+					app_dismiss_soloist_setup(app)
 					break
 				}
 				if app.input_active {
@@ -238,15 +235,18 @@ app_events :: proc(app: ^App, frame: ^Frame) -> (bool, bool) {
 							submit_setup(app)
 							break
 						}
-						_, valid := track.parse_id(app.input)
-						if valid {
-							delete(app.selected)
-							app.selected = strings.clone(strings.trim_space(app.input))
+						if app.soloist_setup_open {
+							submit_soloist_key(app)
+							break
+						}
+						if track_id, valid := track.parse_id(app.input); valid {
+							track_uri := fmt.tprintf("spotify:track:%s", track_id)
+							uris := [1]string{track_uri}
+							_ = app_start_playback(app, "", "", uris[:])
+							replace_string(&app.selected, track_uri)
 							replace_string(&app.player_cover, "")
 							free_play_queue(&app.play_queue)
-							delete(app.queue_detail)
-							app.queue_detail = ""
-							app.queue_rows = 0
+							replace_string(&app.queue_detail, "")
 							app.play_index = -1
 							ui.editor_set_text(&app.editor, "")
 							app.input_active = false
@@ -270,6 +270,26 @@ app_events :: proc(app: ^App, frame: ^Frame) -> (bool, bool) {
 						}
 					}
 				} else if !event.key.repeat {
+					when SPOTI_DEBUG {
+						if app.preview_setup {
+							switch event.key.key {
+							case sdl.K_RIGHT, sdl.K_SPACE, sdl.K_TAB:
+								app.preview_step += 1
+								apply_preview_setup(app)
+							case sdl.K_LEFT:
+								app.preview_step -= 1
+								apply_preview_setup(app)
+							case sdl.K_T:
+								app.theme_dark = !app.theme_dark
+								apply_theme(app.theme_dark)
+								when ODIN_OS == .Windows {ui.windows_frame_theme(app.state.window, app.theme_dark)}
+								retint_icons(&app.textures, app.theme_dark)
+								retint_fades(&app.textures)
+								app.first_frame = true
+							}
+							break
+						}
+					}
 					switch event.key.key {
 					case sdl.K_SPACE:
 						frame.space_pressed = true

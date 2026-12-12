@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:strings"
 import library "spotify/library"
 import oauth "spotify/oauth"
+import soloist "spotify/soloist"
 import ui "ui"
 import clay "vendor/clay"
 import sdl "vendor:sdl3"
@@ -153,6 +154,8 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 							remove = true,
 						)
 					}
+				case .Local_Playback:
+					app_open_soloist_setup(app)
 				case .Sign_Out:
 					app_sign_out(app, reset_client_id = false)
 				case .Change_Client_ID:
@@ -175,7 +178,10 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		} else if app.queue_open && hit("queue_panel", frame.mouse_click) {
 			index := queue_item_at(app.play_index, visible.queue, frame.mouse_click)
 			if index >= 0 && index < len(app.play_queue) {
-				frame.track_selected = app_select_play_item(app, index)
+				uris := [1]string{app.play_queue[index].uri}
+				if app_start_playback(app, "", "", uris[:]) {
+					frame.track_selected = app_select_play_item(app, index)
+				}
 				app.pending_redraw = true
 			}
 		} else if hit("toolbar_account", frame.mouse_click) {
@@ -267,9 +273,35 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				sdl.SetClipboardText(c_uri) ? "Redirect URI copied" : "Could not copy redirect URI",
 			)
 		} else if hit("setup_dashboard", frame.mouse_click) {
-			open_dashboard()
+			_ = sdl.OpenURL(SPOTIFY_DASHBOARD)
 		} else if hit("setup_save", frame.mouse_click) {
 			submit_setup(app)
+		} else if hit("soloist_field", frame.mouse_click) {
+			app_input_click(app, frame)
+		} else if hit("soloist_dashboard", frame.mouse_click) {
+			_ = sdl.OpenURL(SOLOIST_DASHBOARD)
+		} else if hit("soloist_save", frame.mouse_click) {
+			submit_soloist_key(app)
+		} else if hit("soloist_retry", frame.mouse_click) {
+			soloist.send(&app.soloist_client, .Retry)
+		} else if hit("soloist_change_key", frame.mouse_click) {
+			app_open_soloist_setup(app, edit_key = true)
+		} else if hit("soloist_quality", frame.mouse_click, 0) {
+			if app.app_state.soloist_lossless {
+				app.app_state.soloist_lossless = false
+				app.state_dirty = true
+				soloist.send(&app.soloist_client, .Set_Lossless, flag = false)
+				show_toast(app, "Audio quality set to Very high (320 kbps)")
+			}
+		} else if hit("soloist_quality", frame.mouse_click, 1) {
+			if !app.app_state.soloist_lossless {
+				app.app_state.soloist_lossless = true
+				app.state_dirty = true
+				soloist.send(&app.soloist_client, .Set_Lossless, flag = true)
+				show_toast(app, "Audio quality set to Lossless")
+			}
+		} else if hit("soloist_skip", frame.mouse_click) {
+			app_dismiss_soloist_setup(app)
 		} else if hit("library_sign_in", frame.mouse_click) {
 			_ = open_prompt_url(.Library)
 		} else if hit("library_retry", frame.mouse_click) {
@@ -348,14 +380,17 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 						u32(index),
 					) {continue}
 					if app.search_mode && frame.display_kind == .Tracks {
-						build_play_queue(&app.play_queue, frame.display_page.items[:])
-						app.queue_rows = len(frame.display_page.items)
-						delete(app.queue_detail)
-						app.queue_detail = ""
-						chosen :=
-							app.shuffle ? reorder_play_queue(app.play_queue[:], index, true) : index
-						frame.track_selected = app_select_play_item(app, chosen)
-						handled = frame.track_selected
+						if app_start_playback(
+							app,
+							"",
+							"",
+							collect_uris(frame.display_page.items[index:]),
+						) {
+							build_play_queue(&app.play_queue, frame.display_page.items[:])
+							replace_string(&app.queue_detail, "")
+							frame.track_selected = app_select_play_item(app, index)
+							handled = frame.track_selected
+						}
 					} else {
 						handled = open_entry_page(&app.nav_ctx, entry)
 					}

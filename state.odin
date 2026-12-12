@@ -15,7 +15,6 @@ import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:thread"
-import connect "spotify/connect"
 import library "spotify/library"
 
 DEFAULT_SIDEBAR_WIDTH :: f32(360)
@@ -42,7 +41,7 @@ Last_Played :: struct {
 }
 
 State :: struct {
-	connect_device:    string, // public persistent device identity, not a credential
+	soloist_lossless:  bool, // false = Very high (320 kbps), true = Lossless (24-bit/44.1 kHz)
 	sidebar_width:     f32,
 	volume:            f32,
 	tab:               library.Kind,
@@ -73,7 +72,6 @@ free_state :: proc(app_state: ^State) {
 	delete(app_state.last_played.collection)
 	delete(app_state.last_collection)
 	delete(app_state.last_name)
-	delete(app_state.connect_device)
 	app_state^ = {}
 }
 
@@ -115,10 +113,6 @@ parse_state :: proc(data: string, allocator := context.allocator) -> State {
 // Unknown enum names already decode as their zero values, which match the
 // historical defaults.
 sanitize_state :: proc(app_state: ^State) {
-	if !connect.valid_id(app_state.connect_device) {
-		delete(app_state.connect_device)
-		app_state.connect_device = ""
-	}
 	app_state.sidebar_width = clamp(app_state.sidebar_width, SIDEBAR_MIN, SIDEBAR_MAX)
 	app_state.volume = clamp(app_state.volume, 0, 1)
 	app_state.web_api_resume_ns = max(0, app_state.web_api_resume_ns)
@@ -330,7 +324,7 @@ clone_state_snapshot :: proc(src: ^State) -> (snap: State_Snapshot, ok: bool) {
 	allocator, arena_ok := library.init_arena(&snap.arena)
 	if !arena_ok {return}
 	dst := src^
-	dst.connect_device = strings.clone(src.connect_device, allocator)
+	dst.soloist_lossless = src.soloist_lossless
 	dst.last_collection = strings.clone(src.last_collection, allocator)
 	dst.last_name = strings.clone(src.last_name, allocator)
 	dst.pinned = make([dynamic]string, len(src.pinned), allocator)

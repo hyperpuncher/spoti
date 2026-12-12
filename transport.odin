@@ -1,23 +1,15 @@
 package main
 
-import "base:runtime"
 import "core:strings"
-import "core:sync"
-import "core:sync/chan"
-import "core:thread"
 import diagnostic "diagnostic"
-import connect "spotify/connect"
 import library "spotify/library"
 import mpris "spotify/mpris"
-import player "spotify/player"
-import session "spotify/session"
+import soloist "spotify/soloist"
 import clay "vendor/clay"
-import sdl "vendor:sdl3"
 
 // Drag and drop, volume, shuffle, repeat, MPRIS commands, footer links,
 // seeking and the play/pause/next/previous transport.
 app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
-	incoming_load := false
 	if app.drag_candidate && .LEFT in frame.buttons {
 		if !app.dragging &&
 		   drag_started(frame.mouse, app.drag_start, DRAG_THRESHOLD * frame.density) {
@@ -82,13 +74,11 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		if box.width > 0 {
 			app.volume = clamp((frame.mouse.x - box.x) / box.width, 0, 1)
 			app.app_state.volume = app.volume
-			if app.stream != nil {_ = sdl.SetAudioStreamGain(app.stream, volume_gain(app.volume))}
-			if app.remote_control {app.remote_volume_pending = true}
+			app.remote_volume_pending = true
 		}
 		if .LEFT not_in frame.buttons {
 			app.volume_dragging = false
 			app.remote_volume_at = 0 // send the final value now
-			// Save once when the drag ends; the live value already feeds audio.
 			app.state_dirty = true
 		}
 		app.first_frame = true
@@ -98,14 +88,14 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			   detail_play_enabled(&app.library_client) &&
 				   hit("hero_shuffle", frame.mouse_click)) {
 		app.shuffle = !app.shuffle
-		app.play_index = reorder_play_queue(app.play_queue[:], app.play_index, app.shuffle)
 		if app.remote_control {
 			_ = library.send_player_command(&app.library_client, .Shuffle, app.shuffle ? 1 : 0)
+		} else if app_soloist_ready(app) {
+			soloist.send(&app.soloist_client, .Shuffle, flag = app.shuffle)
 		}
 	}
 	if frame.clicked && hit("footer_repeat", frame.mouse_click) {
 		app.repeat = !app.repeat
-		app.replay_pending = app.repeat && app.stage == .Ended
 		if app.remote_control {
 			_ = library.send_player_command(
 				&app.library_client,
@@ -113,17 +103,20 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				0,
 				app.repeat ? "context" : "off",
 			)
+		} else if app_soloist_ready(app) {
+			soloist.send(&app.soloist_client, .Repeat, value = app.repeat ? 1 : 0)
 		}
 	}
 	if frame.clicked && hit("footer_devices", frame.mouse_click) {
 		app.device_open = !app.device_open
 		if app.device_open {
 			_ = library.refresh_devices(&app.library_client)
-			if app.worker == nil && !app.remote_control {app_probe_remote(app)}
+			if !app_soloist_active(app) && !app.remote_control {app_probe_remote(app)}
 		}
 	}
 	if app.device_open && frame.clicked {
 		active_device := footer_active_device(app)
+		target_name := app.soloist_snap.device_name != "" ? app.soloist_snap.device_name : "spoti"
 		for device, index in app.library_client.devices {
 			if device.restricted ||
 			   !hit_clipped(
@@ -132,12 +125,20 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 					   frame.mouse_click,
 					   u32(index),
 				   ) {continue}
-			if device.id != active_device &&
-			   !library.transfer_to_device(
-					   &app.library_client,
-					   device.id,
-					   app.stage == .Playing,
-				   ) {break}
+			if device.id != active_device {
+				is_local :=
+					app_soloist_ready(app) &&
+					(device.id == app.soloist_device_id ||
+							strings.equal_fold(device.name, target_name))
+				if is_local {
+					soloist.send(&app.soloist_client, .Activate)
+					app.remote_control = false
+				} else if !library.transfer_to_device(
+					&app.library_client,
+					device.id,
+					app.stage == .Playing,
+				) {break}
+			}
 			app.device_open = false
 			break
 		}
@@ -150,19 +151,19 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 	}
 	track_delta := 0
 	requested_ms := 0
-	seek_requested := false
+	seek_requested, stop_pressed := false, false
 	for {
 		command, value, received := mpris.poll()
 		if !received {break}
 		switch command {
 		case .Play:
-			if app.remote_control && app.worker == nil {
+			if app.remote_control {
 				if !app.library_client.remote.playing {
 					_ = library.send_player_command(&app.library_client, .Play)
 				}
 			} else if app.stage != .Playing {frame.space_pressed = true}
 		case .Pause:
-			if app.remote_control && app.worker == nil {
+			if app.remote_control {
 				if app.library_client.remote.playing {
 					_ = library.send_player_command(&app.library_client, .Pause)
 				}
@@ -170,7 +171,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		case .Play_Pause:
 			frame.space_pressed = true
 		case .Stop:
-			frame.stop_pressed = true
+			stop_pressed = true
 		case .Next:
 			track_delta += 1
 		case .Previous:
@@ -184,92 +185,41 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			app.running = false
 		}
 	}
-	if app.remote_control && frame.stop_pressed {
-		_ = library.send_player_command(&app.library_client, .Pause)
-		frame.stop_pressed = false
-	}
-	for {
-		event, received := connect.take_event(&app.connect_client)
-		if !received {break}
-		accepted := true
-		switch event.action {
-		case .Load:
-			app.remote_control = false
-			load_connect_queue(app, event.tracks[:])
-			replace_string(&app.queue_detail, "")
-			app.queue_rows = len(app.play_queue)
-			frame.track_selected = app_select_play_item(app, 0)
-			incoming_load = frame.track_selected
-			app.seek_ms, app.start_paused = event.position, event.paused
-			if app.footer_uri == app.selected &&
-			   event.position > 0 {app.displayed_ms = event.position}
-			app.shuffle, app.repeat, app.connect_repeat_context =
-				event.shuffle, event.repeat_track, event.repeat_context
-			accepted = frame.track_selected
-			app.connect_load_pending = accepted
-		case .Resume:
-			if incoming_load {app.start_paused = false} else if app.remote_control || app.stage == .Idle && len(app.play_queue) == 0 {accepted = false} else if app.stage != .Playing {frame.space_pressed = true}
-		case .Pause:
-			if incoming_load {app.start_paused = true} else if app.remote_control {accepted = false} else if app.stage == .Playing && app.stream != nil {
-				accepted = sdl.PauseAudioStreamDevice(app.stream)
-				if accepted {app.stage = .Paused}
-			} else if app.stage == .Buffering || app.stage == .Signing_In {app.start_paused = true}
-		case .Seek:
-			accepted = !app.remote_control && app.duration_ms > 0
-			if accepted {requested_ms, seek_requested = event.position, true}
-		case .Next, .Previous:
-			accepted =
-				!app.remote_control &&
-				(event.action == .Next ? app.play_index >= 0 && app.play_index < len(app.play_queue) : app.play_index > 0 || app.displayed_ms >= PREVIOUS_RESTART_MS)
-			if accepted {track_delta = event.action == .Next ? 1 : -1}
-		case .Volume:
-			app.volume = event.volume
-			app.app_state.volume = app.volume
-			app.state_dirty = true
-			if app.stream != nil {_ = sdl.SetAudioStreamGain(app.stream, volume_gain(app.volume))}
-		case .Options:
-			if event.set_shuffle {
-				app.shuffle = event.shuffle
-				app.play_index = reorder_play_queue(app.play_queue[:], app.play_index, app.shuffle)
-			}
-			if event.set_repeat_track {app.repeat = event.repeat_track}
-			if event.set_repeat_context {app.connect_repeat_context = event.repeat_context}
-		case .Inactive:
-			if app.worker != nil && app.stage != .Stopping {
-				app_stop_audio(app)
-			}
-			app.play_after_stop, app.replay_pending = false, false
-			app.connect_load_pending = false
-			app_probe_remote(app)
-		case .Remote_Active:
-			if app.worker == nil && !app.remote_control {app_probe_remote(app)}
+	if stop_pressed {
+		if app.remote_control {
+			_ = library.send_player_command(&app.library_client, .Pause)
+		} else if app_soloist_active(app) {
+			soloist.send(&app.soloist_client, .Pause)
 		}
-		connect.acknowledge(&app.connect_client, event, accepted)
-		connect.free_event(event)
 	}
 	if frame.clicked && hit("footer_previous", frame.mouse_click) {track_delta = -1}
 	if frame.clicked && hit("footer_next", frame.mouse_click) {track_delta = 1}
-	if app.remote_control && track_delta != 0 {
-		_ = library.send_player_command(&app.library_client, track_delta > 0 ? .Next : .Previous)
-		track_delta = 0
-	}
-	// All local previous commands share the seek path and preserve pause state.
-	if track_delta < 0 && app.displayed_ms >= PREVIOUS_RESTART_MS {
-		track_delta += 1
-		requested_ms, seek_requested = 0, true
-		app.displayed_ms = 0 // a second press can now select the previous track
+	if track_delta != 0 {
+		if app.remote_control {
+			_ = library.send_player_command(
+				&app.library_client,
+				track_delta > 0 ? .Next : .Previous,
+			)
+		} else if app_soloist_ready(app) {
+			if track_delta < 0 && app.displayed_ms >= PREVIOUS_RESTART_MS {
+				requested_ms, seek_requested = 0, true
+				app.displayed_ms = 0
+			} else {
+				soloist.send(&app.soloist_client, track_delta > 0 ? .Next : .Previous)
+			}
+		} else {
+			app_open_soloist_setup(app)
+		}
 	}
 	seek_duration := max(0, footer_duration(app))
-	if seek_requested {
+	if seek_requested && seek_duration > 0 {
 		position := clamp(requested_ms, 0, seek_duration)
 		if app.remote_control {
-			if seek_duration >
-			   0 {_ = library.send_player_command(&app.library_client, .Seek, position)}
-			seek_requested = false
-		} else {
-			app.seek_ms = position
-			app.start_paused = app.stage == .Paused
-			mpris.seeked(app.seek_ms)
+			_ = library.send_player_command(&app.library_client, .Seek, position)
+		} else if app_soloist_ready(app) {
+			soloist.send(&app.soloist_client, .Seek, value = position)
+			app.displayed_ms = position
+			mpris.seeked(position)
 		}
 	}
 	if frame.clicked &&
@@ -282,10 +232,10 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				position := seek_position_ms(frame.mouse.x, box.x, box.width, seek_duration)
 				if app.remote_control {
 					_ = library.send_player_command(&app.library_client, .Seek, position)
-				} else {
-					app.seek_ms = position
-					app.start_paused = app.stage == .Paused
-					seek_requested = true
+				} else if app_soloist_ready(app) {
+					soloist.send(&app.soloist_client, .Seek, value = position)
+					app.displayed_ms = position
+					mpris.seeked(position)
 				}
 				app.seek_dragging = false
 			}
@@ -298,7 +248,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		detail_play_enabled(&app.library_client)
 	if app.release_play_uri != "" {
 		if frame.track_selected ||
-		   frame.stop_pressed ||
+		   stop_pressed ||
 		   !detail_matches_uri(app.library_client.detail, app.release_play_uri) ||
 		   app.library_client.detail_error != 0 {
 			replace_string(&app.release_play_uri, "")
@@ -308,20 +258,15 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		}
 	}
 	frame.restart_playback = frame.track_selected || hero_start
-	if app.remote_control && (frame.track_selected || hero_start) {
-		// An explicit local pick takes the room back; quiet the remote first.
-		_ = library.send_player_command(&app.library_client, .Pause)
-		app.remote_control = false
-	}
 	if hero_start {
-		_ = app_queue_detail(app, 0)
-		state_note_recent(&app.app_state, detail_card_uri(app.library_client.detail))
-		app.order_dirty = true
-		app.state_dirty = true
+		if app_queue_detail(app, 0) {
+			state_note_recent(&app.app_state, detail_card_uri(app.library_client.detail))
+			app.order_dirty = true
+			app.state_dirty = true
+		}
 	}
 	if frame.clicked && hit("footer_title", frame.mouse_click) {
 		if !frame.link_album {
-			// Lengths only: URIs never reach the log.
 			diagnostic.writef(
 				"footer title dead queue=%v items=%d",
 				frame.queue_at,
@@ -342,99 +287,31 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			_ = open_entry_page(&app.nav_ctx, library.Entry{name = link.name, uri = link.uri})
 		}
 	}
-	if track_delta > 0 &&
-	   app.play_index >= 0 &&
-	   app.play_index + track_delta >= len(app.play_queue) {
-		app_finish_queue(app)
-		frame.restart_playback, seek_requested = false, false
-		frame.space_pressed = false
-	} else if track_delta != 0 && app_select_play_item(app, app.play_index + track_delta) {
-		frame.restart_playback = true
-	}
-	if frame.restart_playback {
-		if frame.track_selected || hero_start {app.queue_restore_pending = false}
-		if !incoming_load {app.seek_ms = 0; app.start_paused = false}
-		app.seek_dragging = false
-	}
-	if frame.restart_playback || seek_requested {
-		app.replay_pending = false
-		if app.worker != nil {
-			app_stop_audio(app)
-			app.play_after_stop = true
-		} else {
-			frame.space_pressed = true
-		}
-	}
 	play_pressed := frame.space_pressed || frame.clicked && hit("footer_play", frame.mouse_click)
-	if app.remote_control && play_pressed {
-		// The room plays elsewhere; the button resumes or pauses it.
-		// Local worker starts always go through the switch below.
-		_ = library.send_player_command(
-			&app.library_client,
-			app.library_client.remote.playing ? .Pause : .Play,
-		)
-		frame.space_pressed = false
-		play_pressed = false
-	}
 	if play_pressed {
-		#partial switch app.stage {
-		case .Idle, .Ended, .Failed:
-			if app.worker == nil || thread.is_done(app.worker) {
-				if app.worker !=
-				   nil {release_worker(app.worker, app.queue, &app.cancel); app.worker = nil}
-				alloc_error: runtime.Allocator_Error
-				app.queue, alloc_error = chan.create_buffered(
-					chan.Chan(player.Packet),
-					4,
-					context.allocator,
-				)
-				if alloc_error != nil {
-					app.play_after_stop, app.replay_pending = false, false
-					app.stage = .Failed
-				} else {
-					sync.atomic_store(&app.cancel, false)
-					app.work = Login_Work {
-						queue     = app.queue,
-						cancel    = &app.cancel,
-						track_url = strings.clone(app.selected),
-						start_ms  = app.seek_ms,
-						source    = &app.play_source,
-						next      = &app.next_track,
-					}
-					if app.preload_worker == nil &&
-					   app.preload_work.track == app.selected &&
-					   app.preload_work.source.url != "" {
-						app.work.preloaded = app.preload_work.source
-						app.preload_work.source = {}
-					} else if app.preload_worker != nil {
-						sync.atomic_store(&app.preload_work.cancel, true)
-					}
-					diagnostic.write("playback worker starting")
-					app.worker = thread.create_and_start_with_data(&app.work, login_and_decode)
-					if app.worker == nil {
-						delete(app.work.track_url)
-						session.close_source(&app.work.preloaded)
-						chan.destroy(app.queue)
-						app.play_after_stop, app.replay_pending = false, false
-						app.stage = .Failed
-					} else {
-						clear_audio_stream(&app.stream)
-						app.finished = false
-						app.play_after_stop, app.replay_pending = false, false
-						app.sent_frames, app.origin_frames, app.sample_rate = 0, 0, 0
-						clear_upcoming(app)
-						clear_next_track(&app.next_track)
-						app.tracks_started = 0
-						app.displayed_ms = app.seek_ms
-						app.seek_ms = 0
-						app.stage = .Signing_In
-					}
-				}
+		if app.remote_control {
+			_ = library.send_player_command(
+				&app.library_client,
+				app.library_client.remote.playing ? .Pause : .Play,
+			)
+		} else if app_soloist_ready(app) {
+			if app_soloist_active(app) {
+				soloist.send(&app.soloist_client, app.stage == .Playing ? .Pause : .Play)
+			} else if (strings.has_prefix(app.queue_detail, "spotify:album:") ||
+				   strings.has_prefix(app.queue_detail, "spotify:playlist:")) &&
+			   app.selected != "" {
+				_ = app_start_playback(app, app.queue_detail, app.selected)
+			} else if app.play_index >= 0 &&
+			   app.play_index < len(app.play_queue) &&
+			   len(app.play_queue) > 1 {
+				_ = app_start_playback(app, "", "", collect_uris(app.play_queue[app.play_index:]))
+			} else if app.selected != "" {
+				soloist.send(&app.soloist_client, .Play_Uri, app.selected)
+			} else {
+				soloist.send(&app.soloist_client, .Play)
 			}
-		case .Playing:
-			if app.stream != nil && sdl.PauseAudioStreamDevice(app.stream) {app.stage = .Paused}
-		case .Paused:
-			if app.stream != nil && sdl.ResumeAudioStreamDevice(app.stream) {app.stage = .Playing}
+		} else {
+			app_open_soloist_setup(app)
 		}
 	}
 	if app.mpris_active {
@@ -450,14 +327,13 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				art_url = app.displayed_cover,
 				duration_ms = app.duration_ms,
 				position_ms = app.displayed_ms,
-				playing = app.stage == .Playing,
+				playing = app.remote_control ? app.library_client.remote.playing : app.stage == .Playing,
 				shuffle = app.shuffle,
 				repeat = app.repeat,
 				volume = app.volume,
 				can_seek = frame.seek_enabled,
-				can_next = app.play_index >= 0 && app.play_index < len(app.play_queue),
-				can_previous = app.play_index > 0 ||
-				!app.remote_control && app.displayed_ms >= PREVIOUS_RESTART_MS,
+				can_next = app.remote_control || app_soloist_active(app),
+				can_previous = app.remote_control || app_soloist_active(app),
 			},
 		)
 	}

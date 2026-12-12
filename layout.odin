@@ -1,7 +1,9 @@
 package main
 
+import "core:fmt"
 import library "spotify/library"
 import oauth "spotify/oauth"
+import soloist "spotify/soloist"
 import ui "ui"
 import clay "vendor/clay"
 import sdl "vendor:sdl3"
@@ -23,6 +25,9 @@ Theme :: struct {
 	hero_hover:   clay.Color,
 	muted:        clay.Color,
 	green:        clay.Color,
+	pill:         clay.Color, // secondary buttons inside theme.panel cards
+	badge_bg:     clay.Color,
+	badge_text:   clay.Color,
 }
 
 DARK_THEME :: Theme {
@@ -39,6 +44,9 @@ DARK_THEME :: Theme {
 	hero_hover   = {38, 224, 106, 255},
 	muted        = {165, 165, 165, 255},
 	green        = {30, 215, 96, 255},
+	pill         = {45, 45, 45, 255},
+	badge_bg     = {30, 215, 96, 42},
+	badge_text   = {30, 215, 96, 255},
 }
 
 LIGHT_THEME :: Theme {
@@ -55,6 +63,9 @@ LIGHT_THEME :: Theme {
 	hero_hover   = {38, 224, 106, 255},
 	muted        = {112, 112, 112, 255},
 	green        = {30, 215, 96, 255},
+	pill         = {255, 255, 255, 255},
+	badge_bg     = {22, 163, 74, 38},
+	badge_text   = {15, 118, 54, 255},
 }
 
 apply_theme :: proc(dark: bool) {
@@ -159,56 +170,72 @@ SEARCH_TABS :: [4]library.Kind{.Playlists, .Albums, .Artists, .Tracks}
 SEARCH_TAB_LABELS :: [4]string{"Playlists", "Albums", "Artists", "Tracks"}
 
 View :: struct {
-	title:          string,
-	status:         string,
-	button:         string,
-	progress:       f32,
-	elapsed:        string,
-	total:          string,
-	input:          string,
-	cover:          string,
-	repeat:         bool,
-	shuffle:        bool,
-	volume:         f32,
-	input_active:   bool,
-	input_editor:   ^ui.Editor, // borrowed until this frame is rendered
-	setup_error:    string, // borrowed; setup screen error line
-	caption_width:  f32, // native Windows controls, render pixels
-	album_linked:   bool, // footer title opens the playing album
-	seek_enabled:   bool, // the progress bar accepts clicks and drags
-	artist_links:   []library.Artist_Link, // borrowed; each footer artist opens its own page
-	pinned:         bool,
-	sign_in:        bool, // a library browser approval is waiting for a click
-	can_back:       bool,
-	can_forward:    bool,
-	search_mode:    bool,
-	releases:       bool,
-	release_filter: Release_Filter,
-	search_kind:    library.Kind,
-	menu:           ^Context_Menu, // borrowed while layout runs
-	queue_open:     bool,
-	queue_items:    []Play_Item, // borrowed; playback owns the queue
-	queue_index:    int,
-	device_open:    bool, // the Connect device panel is showing
-	active_device:  string, // borrowed id of the current output
-	device_rows:    []library.Device, // borrowed; the last fetched list
-	device_loading: bool,
-	device_error:   bool,
-	drag_active:    bool, // a track is being dragged onto a playlist card
-	drag_x:         f32,
-	drag_y:         f32,
-	drag_label:     string,
-	drop_target:    int, // playlist card index under the drag, or -1
-	toast:          string, // transient add-to-playlist feedback
-	scroll_active:  bool, // middle-click autoscroll anchor indicator
-	current_uri:    string, // borrowed URI of the current local or remote track
-	playing:        bool, // the active player is playing; freezes the row bars when false
-	scroll_x:       f32,
-	scroll_y:       f32,
+	title:              string,
+	status:             string,
+	button:             string,
+	progress:           f32,
+	elapsed:            string,
+	total:              string,
+	input:              string,
+	cover:              string,
+	repeat:             bool,
+	shuffle:            bool,
+	volume:             f32,
+	input_active:       bool,
+	input_editor:       ^ui.Editor, // borrowed until this frame is rendered
+	setup_error:        string, // borrowed; setup screen error line
+	caption_width:      f32, // native Windows controls, render pixels
+	album_linked:       bool, // footer title opens the playing album
+	seek_enabled:       bool, // the progress bar accepts clicks and drags
+	artist_links:       []library.Artist_Link, // borrowed; each footer artist opens its own page
+	pinned:             bool,
+	sign_in:            bool, // a library browser approval is waiting for a click
+	can_back:           bool,
+	can_forward:        bool,
+	search_mode:        bool,
+	releases:           bool,
+	release_filter:     Release_Filter,
+	search_kind:        library.Kind,
+	menu:               ^Context_Menu, // borrowed while layout runs
+	queue_open:         bool,
+	queue_items:        []Play_Item, // borrowed; playback owns the queue
+	queue_index:        int,
+	device_open:        bool, // the Connect device panel is showing
+	active_device:      string, // borrowed id of the current output
+	device_rows:        []library.Device, // borrowed; the last fetched list
+	device_loading:     bool,
+	device_error:       bool,
+	drag_active:        bool, // a track is being dragged onto a playlist card
+	drag_x:             f32,
+	drag_y:             f32,
+	drag_label:         string,
+	drop_target:        int, // playlist card index under the drag, or -1
+	toast:              string, // transient add-to-playlist feedback
+	scroll_active:      bool, // middle-click autoscroll anchor indicator
+	current_uri:        string, // borrowed URI of the current local or remote track
+	playing:            bool, // the active player is playing; freezes the row bars when false
+	scroll_x:           f32,
+	scroll_y:           f32,
+	soloist_setup:      bool,
+	soloist_edit_key:   bool,
+	soloist_status:     soloist.Status,
+	soloist_error:      string,
+	soloist_version:    string,
+	soloist_downloaded: i64,
+	soloist_total:      i64,
+	soloist_lossless:   bool,
 }
 
-chip :: proc(label: string, id: u32, active: bool, d: f32, name: string = "chip") {
+chip :: proc(
+	label: string,
+	id: u32,
+	active: bool,
+	d: f32,
+	name: string = "chip",
+	inactive: clay.Color = {},
+) {
 	element_id := clay.ID(name, id)
+	base := inactive.a > 0 ? inactive : theme.card
 	if clay.UI(element_id)(
 	{
 		layout = {
@@ -216,12 +243,16 @@ chip :: proc(label: string, id: u32, active: bool, d: f32, name: string = "chip"
 			padding = clay.PaddingAll(u16(14 * d)),
 			childAlignment = {y = .Center},
 		},
-		backgroundColor = active ? theme.text : hover(element_id) ? theme.hover : theme.card,
+		backgroundColor = active ? theme.text : hover(element_id) ? theme.hover : base,
 		cornerRadius = clay.CornerRadiusAll(16 * d),
 	},
 	) {
 		clay.Text(label, {fontSize = 14, textColor = active ? theme.bg : theme.text})
 	}
+}
+
+panel_chip :: proc(label: string, id: u32, active: bool, d: f32, name: string) {
+	chip(label, id, active, d, name, theme.pill)
 }
 
 // Snappy press feedback for fixed-size buttons. The icon shrinks instantly
@@ -871,7 +902,8 @@ toast_banner :: proc(view: View, d: f32) {
 
 // First-run setup stores the personal Spotify app key in the system
 // keyring, so no environment variable is needed afterwards.
-SPOTIFY_DASHBOARD :: "https://developer.spotify.com/dashboard"
+SPOTIFY_DASHBOARD :: cstring("https://developer.spotify.com/dashboard")
+SOLOIST_DASHBOARD :: cstring("https://developer.spotify.com/dashboard/soloist")
 
 sign_in_screen :: proc(state: library.State, view: View, textures: ^Textures, d: f32) {
 	if clay.UI()(
@@ -940,6 +972,96 @@ Setup_Step_Kind :: enum {
 	Dashboard,
 	Redirect,
 	Client_ID,
+	Soloist_Dashboard,
+	Soloist_Key,
+}
+
+setup_card_header :: proc(textures: ^Textures, title, subtitle: string, d: f32) {
+	if clay.UI()(
+	{
+		layout = {
+			sizing = {width = clay.SizingGrow()},
+			childGap = u16(14 * d),
+			childAlignment = {y = .Center},
+		},
+	},
+	) {
+		app_logo_element(textures, APP_LOGO_SIZE * d)
+		if clay.UI()(
+		{
+			layout = {
+				layoutDirection = .TopToBottom,
+				sizing = {width = clay.SizingGrow()},
+				childGap = u16(3 * d),
+			},
+		},
+		) {
+			clay.Text(title, {fontId = 2, fontSize = 22, textColor = theme.text})
+			clay.Text(subtitle, {fontSize = 13, textColor = theme.muted, wrapMode = .Words})
+		}
+	}
+}
+
+setup_link_button :: proc(id, label: string, textures: ^Textures, d: f32) {
+	hovered := hover(clay.ID(id))
+	if clay.UI(clay.ID(id))(
+	{
+		layout = {
+			sizing = {width = clay.SizingFit(), height = clay.SizingFixed(36 * d)},
+			padding = {left = u16(14 * d), right = u16(14 * d)},
+			childAlignment = {x = .Center, y = .Center},
+			childGap = u16(7 * d),
+		},
+		backgroundColor = hovered ? theme.hover : theme.pill,
+		cornerRadius = clay.CornerRadiusAll(18 * d),
+	},
+	) {
+		clay.Text(label, {fontId = 3, fontSize = 13, textColor = theme.text, wrapMode = .None})
+		icon_element(textures, "external-link", hovered ? .White : .Muted, 14 * d)
+	}
+}
+
+setup_key_field :: proc(id, placeholder: string, view: View, d: f32) {
+	_ = hover(clay.ID(id), .Text)
+	if clay.UI(clay.ID(id))(
+	{
+		layout = {
+			sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(42 * d)},
+			padding = {left = u16(14 * d), right = u16(14 * d)},
+			childAlignment = {y = .Center},
+		},
+		backgroundColor = theme.bg,
+		cornerRadius = clay.CornerRadiusAll(10 * d),
+	},
+	) {
+		if len(view.input) > 0 || view.input_active {
+			input_text(view)
+		} else {
+			clay.Text(placeholder, {fontSize = 14, textColor = theme.muted, wrapMode = .None})
+		}
+	}
+	if len(view.setup_error) > 0 {
+		if clay.UI()(
+		{
+			layout = {
+				sizing = {width = clay.SizingGrow()},
+				padding = {
+					left = u16(12 * d),
+					right = u16(12 * d),
+					top = u16(9 * d),
+					bottom = u16(9 * d),
+				},
+			},
+			backgroundColor = theme.bg,
+			cornerRadius = clay.CornerRadiusAll(8 * d),
+		},
+		) {
+			clay.Text(
+				view.setup_error,
+				{fontId = 3, fontSize = 13, textColor = theme.text, wrapMode = .Words},
+			)
+		}
+	}
 }
 
 setup_step :: proc(
@@ -958,21 +1080,7 @@ setup_step :: proc(
 		},
 	},
 	) {
-		if clay.UI()(
-		{
-			layout = {
-				sizing = {width = clay.SizingFixed(24 * d), height = clay.SizingFixed(24 * d)},
-				childAlignment = {x = .Center, y = .Center},
-			},
-			backgroundColor = {theme.green.r, theme.green.g, theme.green.b, 42},
-			cornerRadius = clay.CornerRadiusAll(12 * d),
-		},
-		) {
-			clay.Text(
-				number,
-				{fontId = 3, fontSize = 12, textColor = theme.green, userData = &LABEL_INK_BOUNDS},
-			)
-		}
+		setup_step_badge(number, d)
 		if clay.UI()(
 		{
 			layout = {
@@ -982,31 +1090,19 @@ setup_step :: proc(
 			},
 		},
 		) {
-			if clay.UI()({layout = {layoutDirection = .TopToBottom, childGap = u16(3 * d)}}) {
+			if detail != "" {
+				if clay.UI()({layout = {layoutDirection = .TopToBottom, childGap = u16(3 * d)}}) {
+					clay.Text(title, {fontId = 3, fontSize = 14, textColor = theme.text})
+					clay.Text(detail, {fontSize = 13, textColor = theme.muted, wrapMode = .Words})
+				}
+			} else {
 				clay.Text(title, {fontId = 3, fontSize = 14, textColor = theme.text})
-				clay.Text(detail, {fontSize = 13, textColor = theme.muted, wrapMode = .Words})
 			}
 			switch kind {
 			case .Dashboard:
-				hovered := hover(clay.ID("setup_dashboard"))
-				if clay.UI(clay.ID("setup_dashboard"))(
-				{
-					layout = {
-						sizing = {width = clay.SizingFit(), height = clay.SizingFixed(36 * d)},
-						padding = {left = u16(14 * d), right = u16(14 * d)},
-						childAlignment = {x = .Center, y = .Center},
-						childGap = u16(7 * d),
-					},
-					backgroundColor = hovered ? theme.hover : theme.card,
-					cornerRadius = clay.CornerRadiusAll(18 * d),
-				},
-				) {
-					clay.Text(
-						"Open Spotify Dashboard",
-						{fontId = 3, fontSize = 13, textColor = theme.text, wrapMode = .None},
-					)
-					icon_element(textures, "external-link", hovered ? .White : .Muted, 14 * d)
-				}
+				setup_link_button("setup_dashboard", "Open Spotify Dashboard", textures, d)
+			case .Soloist_Dashboard:
+				setup_link_button("soloist_dashboard", "Open Soloist Dashboard", textures, d)
 			case .Redirect:
 				hovered := hover(clay.ID("setup_redirect"))
 				if clay.UI(clay.ID("setup_redirect"))(
@@ -1029,49 +1125,9 @@ setup_step :: proc(
 					icon_element(textures, "copy", hovered ? .White : .Muted, 16 * d)
 				}
 			case .Client_ID:
-				_ = hover(clay.ID("setup_field"), .Text)
-				if clay.UI(clay.ID("setup_field"))(
-				{
-					layout = {
-						sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(42 * d)},
-						padding = {left = u16(14 * d), right = u16(14 * d)},
-						childAlignment = {y = .Center},
-					},
-					backgroundColor = theme.bg,
-					cornerRadius = clay.CornerRadiusAll(10 * d),
-				},
-				) {
-					if len(view.input) > 0 || view.input_active {
-						input_text(view)
-					} else {
-						clay.Text(
-							"Paste the 32-character Client ID",
-							{fontSize = 14, textColor = theme.muted, wrapMode = .None},
-						)
-					}
-				}
-				if len(view.setup_error) > 0 {
-					if clay.UI()(
-					{
-						layout = {
-							sizing = {width = clay.SizingGrow()},
-							padding = {
-								left = u16(12 * d),
-								right = u16(12 * d),
-								top = u16(9 * d),
-								bottom = u16(9 * d),
-							},
-						},
-						backgroundColor = theme.bg,
-						cornerRadius = clay.CornerRadiusAll(8 * d),
-					},
-					) {
-						clay.Text(
-							view.setup_error,
-							{fontId = 3, fontSize = 13, textColor = theme.text, wrapMode = .Words},
-						)
-					}
-				}
+				setup_key_field("setup_field", "Paste the 32-character Client ID", view, d)
+			case .Soloist_Key:
+				setup_key_field("soloist_field", "Paste your Soloist API key", view, d)
 			}
 		}
 	}
@@ -1090,35 +1146,12 @@ setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 		cornerRadius = clay.CornerRadiusAll(18 * d),
 	},
 	) {
-		if clay.UI()(
-		{
-			layout = {
-				sizing = {width = clay.SizingGrow()},
-				childGap = u16(14 * d),
-				childAlignment = {y = .Center},
-			},
-		},
-		) {
-			app_logo_element(textures, APP_LOGO_SIZE * d)
-			if clay.UI()(
-			{
-				layout = {
-					layoutDirection = .TopToBottom,
-					sizing = {width = clay.SizingGrow()},
-					childGap = u16(2 * d),
-				},
-			},
-			) {
-				clay.Text(
-					"Connect your Spotify app",
-					{fontId = 2, fontSize = 22, textColor = theme.text},
-				)
-				clay.Text(
-					"Create a personal developer app and paste its Client ID.",
-					{fontSize = 13, textColor = theme.muted, wrapMode = .Words},
-				)
-			}
-		}
+		setup_card_header(
+			textures,
+			"Connect your Spotify app",
+			"Create a personal developer app and paste its Client ID.",
+			d,
+		)
 		if clay.UI()(
 		{
 			layout = {
@@ -1157,6 +1190,250 @@ setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 			)
 		}
 		sign_in_button("setup_save", "Save and continue", d, grow = true)
+	}
+}
+
+setup_step_badge :: proc(number: string, d: f32) {
+	if clay.UI()(
+	{
+		layout = {
+			sizing = {width = clay.SizingFixed(24 * d), height = clay.SizingFixed(24 * d)},
+			childAlignment = {x = .Center, y = .Center},
+		},
+		backgroundColor = theme.badge_bg,
+		cornerRadius = clay.CornerRadiusAll(12 * d),
+	},
+	) {
+		clay.Text(
+			number,
+			{
+				fontId = 3,
+				fontSize = 12,
+				textColor = theme.badge_text,
+				userData = &LABEL_INK_BOUNDS,
+			},
+		)
+	}
+}
+
+soloist_secondary_button :: proc(id, label: string, d: f32) {
+	hovered := hover(clay.ID(id))
+	if clay.UI(clay.ID(id))(
+	{
+		layout = {
+			sizing = {width = clay.SizingFit(), height = clay.SizingFixed(34 * d)},
+			padding = {left = u16(14 * d), right = u16(14 * d)},
+			childAlignment = {x = .Center, y = .Center},
+		},
+		backgroundColor = hovered ? theme.hover : theme.pill,
+		cornerRadius = clay.CornerRadiusAll(17 * d),
+	},
+	) {
+		clay.Text(label, {fontSize = 13, textColor = hovered ? theme.text : theme.muted})
+	}
+}
+
+@(rodata)
+SOLOIST_COPY := [soloist.Status]struct {
+	title, subtitle: string,
+} {
+	.Missing_Key  = {
+		"Set up local playback",
+		"spoti plays audio through Spotify Soloist, Spotify's official local player.",
+	},
+	.Downloading  = {
+		"Downloading Spotify Soloist",
+		"Fetching the official Soloist runtime from Spotify.",
+	},
+	.Starting     = {"Starting Spotify Soloist", "Launching local playback engine..."},
+	.Waiting_Pair = {
+		"Pair once in Spotify",
+		"Select this device in Connect from any Spotify app.",
+	},
+	.Ready        = {"Playback settings", "Soloist is running · updates automatically"},
+	.Error        = {"Local playback unavailable", "Could not start Spotify Soloist."},
+	.Disabled     = {
+		"Local playback unsupported",
+		"Spotify Soloist is not available on this platform. You can still control other Spotify Connect devices.",
+	},
+}
+
+soloist_setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
+	if clay.UI()(
+	{
+		layout = {
+			layoutDirection = .TopToBottom,
+			sizing = {width = clay.SizingGrow(), height = clay.SizingGrow()},
+			padding = clay.PaddingAll(u16(32 * d)),
+			childAlignment = {x = .Center, y = .Center},
+		},
+	},
+	) {
+		if clay.UI()(
+		{
+			layout = {
+				layoutDirection = .TopToBottom,
+				sizing = {width = clay.SizingGrow({max = 500 * d})},
+				padding = clay.PaddingAll(u16(28 * d)),
+				childGap = u16(20 * d),
+			},
+			backgroundColor = theme.panel,
+			cornerRadius = clay.CornerRadiusAll(18 * d),
+		},
+		) {
+			status := view.soloist_edit_key ? soloist.Status.Missing_Key : view.soloist_status
+			title, subtitle := SOLOIST_COPY[status].title, SOLOIST_COPY[status].subtitle
+			if status == .Ready && len(view.soloist_version) > 0 {
+				subtitle = fmt.tprintf("Soloist %s · updates automatically", view.soloist_version)
+			} else if status == .Error && len(view.soloist_error) > 0 {
+				subtitle = view.soloist_error
+			}
+			setup_card_header(textures, title, subtitle, d)
+
+			#partial switch status {
+			case .Missing_Key:
+				if clay.UI()(
+				{
+					layout = {
+						layoutDirection = .TopToBottom,
+						sizing = {width = clay.SizingGrow()},
+						childGap = u16(18 * d),
+					},
+				},
+				) {
+					setup_step(
+						.Soloist_Dashboard,
+						"1",
+						"Generate a Soloist API key",
+						"",
+						view,
+						textures,
+						d,
+					)
+					setup_step(.Soloist_Key, "2", "Paste your API key", "", view, textures, d)
+				}
+				sign_in_button("soloist_save", "Download and start", d, grow = true)
+			case .Waiting_Pair:
+				if clay.UI()(
+				{
+					layout = {
+						sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(46 * d)},
+						padding = {left = u16(14 * d), right = u16(14 * d)},
+						childGap = u16(10 * d),
+						childAlignment = {y = .Center},
+					},
+					backgroundColor = theme.bg,
+					cornerRadius = clay.CornerRadiusAll(10 * d),
+				},
+				) {
+					icon_element(textures, "speaker", .Green, 18 * d)
+					clay.Text(
+						"spoti",
+						{fontId = 3, fontSize = 14, textColor = theme.text, wrapMode = .None},
+					)
+					if clay.UI()({layout = {sizing = {width = clay.SizingGrow()}}}) {}
+					clay.Text(
+						"Waiting to connect...",
+						{fontSize = 12, textColor = theme.muted, wrapMode = .None},
+					)
+				}
+			case .Downloading:
+				ratio := f32(0)
+				if view.soloist_total > 0 {
+					ratio = clamp(f32(view.soloist_downloaded) / f32(view.soloist_total), 0, 1)
+				}
+				if clay.UI()(
+				{
+					layout = {
+						layoutDirection = .TopToBottom,
+						sizing = {width = clay.SizingGrow()},
+						childGap = u16(8 * d),
+					},
+				},
+				) {
+					if clay.UI()(
+					{
+						layout = {
+							sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(8 * d)},
+						},
+						backgroundColor = theme.bg,
+						cornerRadius = clay.CornerRadiusAll(4 * d),
+					},
+					) {
+						if ratio > 0 {
+							if clay.UI()(
+							{
+								layout = {
+									sizing = {
+										width = clay.SizingPercent(ratio),
+										height = clay.SizingGrow(),
+									},
+								},
+								backgroundColor = theme.green,
+								cornerRadius = clay.CornerRadiusAll(4 * d),
+							},
+							) {}
+						}
+					}
+					progress_text := "Connecting to Spotify CDN..."
+					if view.soloist_total > 0 {
+						progress_text = fmt.tprintf(
+							"%.1f / %.1f MB",
+							f64(view.soloist_downloaded) / (1024 * 1024),
+							f64(view.soloist_total) / (1024 * 1024),
+						)
+					} else if view.soloist_downloaded > 0 {
+						progress_text = fmt.tprintf(
+							"%.1f MB downloaded",
+							f64(view.soloist_downloaded) / (1024 * 1024),
+						)
+					}
+					clay.Text(progress_text, {fontSize = 13, textColor = theme.muted})
+				}
+			case .Ready:
+				if clay.UI()(
+				{
+					layout = {
+						sizing = {width = clay.SizingGrow()},
+						childGap = u16(8 * d),
+						childAlignment = {y = .Center},
+					},
+				},
+				) {
+					clay.Text("Audio quality", {fontId = 3, fontSize = 13, textColor = theme.text})
+					if clay.UI()({layout = {sizing = {width = clay.SizingGrow()}}}) {}
+					panel_chip("Very high", 0, !view.soloist_lossless, d, "soloist_quality")
+					panel_chip("Lossless", 1, view.soloist_lossless, d, "soloist_quality")
+				}
+			case .Error:
+				sign_in_button("soloist_retry", "Try again", d, grow = true)
+			}
+
+			show_change := status == .Waiting_Pair || status == .Ready || status == .Error
+			show_done := view.soloist_status == .Ready || view.soloist_status == .Disabled
+			if show_change || show_done {
+				if clay.UI()(
+				{
+					layout = {
+						sizing = {width = clay.SizingGrow()},
+						childGap = u16(8 * d),
+						childAlignment = {x = .Right, y = .Center},
+					},
+				},
+				) {
+					if show_change {
+						soloist_secondary_button("soloist_change_key", "Change API key", d)
+					}
+					if show_done {
+						soloist_secondary_button(
+							"soloist_skip",
+							view.soloist_edit_key ? "Cancel" : "Done",
+							d,
+						)
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -1199,9 +1476,11 @@ layout :: proc(
 	clay.SetLayoutDimensions({viewport_width, viewport_height})
 	clay.BeginLayout()
 	layout_cursor = .Default
-	if client.state == .Missing_Client_ID ||
-	   client.state == .Sign_In_Failed ||
-	   client.state == .Authorizing && view.sign_in {
+	show_sign_in :=
+		client.state == .Missing_Client_ID ||
+		client.state == .Sign_In_Failed ||
+		client.state == .Authorizing && view.sign_in
+	if show_sign_in || view.soloist_setup {
 		if clay.UI()(
 		{
 			layout = {
@@ -1211,7 +1490,11 @@ layout :: proc(
 			},
 		},
 		) {
-			sign_in_screen(client.state, view, textures, d)
+			if show_sign_in {
+				sign_in_screen(client.state, view, textures, d)
+			} else {
+				soloist_setup_screen(view, textures, d)
+			}
 			toast_banner(view, d)
 		}
 	} else if clay.UI()(

@@ -6,20 +6,17 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
-import "core:sync/chan"
-import "core:thread"
 import "core:time"
 import "core:unicode"
 import diagnostic "diagnostic"
 import artwork "spotify/artwork"
-import connect "spotify/connect"
 import credential "spotify/credential"
 import http "spotify/http"
 import library "spotify/library"
 import mpris "spotify/mpris"
 import oauth "spotify/oauth"
-import player "spotify/player"
 import session "spotify/session"
+import soloist "spotify/soloist"
 import track "spotify/track"
 import ui "ui"
 import clay "vendor/clay"
@@ -99,6 +96,10 @@ wake_app :: proc "c" (_: rawptr) {
 		type = sdl.EventType(WAKE_EVENT),
 	}
 	_ = sdl.PushEvent(&event)
+}
+
+wake_soloist :: proc() {
+	if WAKE_EVENT != 0 {wake_app(nil)}
 }
 
 hit :: proc(id: string, point: sdl.FPoint, index: u32 = 0) -> bool {
@@ -220,10 +221,37 @@ copy_link :: proc(app: ^App, uri: string) {
 	show_toast(app, copy_spotify_uri(uri) ? "Link copied" : "Could not copy link")
 }
 
-open_dashboard :: proc() {
-	c_url := strings.clone_to_cstring(SPOTIFY_DASHBOARD)
-	defer delete(c_url)
-	_ = sdl.OpenURL(c_url)
+ui_reset_input :: proc(app: ^App) {
+	ui.editor_set_text(&app.editor, "")
+	app.input_active = false
+	_ = sdl.StopTextInput(app.state.window)
+}
+
+submit_soloist_key :: proc(app: ^App) {
+	key := strings.trim_space(app.input)
+	if len(key) < 8 {
+		replace_string(&app.setup_error, "Paste your Soloist API key from Spotify Dashboard.")
+		return
+	}
+	if !credential.save(key, .Soloist_Key) {
+		replace_string(&app.setup_error, "Could not store the key in the system keyring.")
+		return
+	}
+	replace_string(&app.setup_error, "")
+	ui_reset_input(app)
+	app.soloist_edit_key = false
+	soloist.send(&app.soloist_client, .Retry)
+	app.pending_redraw = true
+}
+
+app_dismiss_soloist_setup :: proc(app: ^App) {
+	// Soloist is required for playback; only allow closing when ready (or cancelling key edit).
+	if app.soloist_snap.status != .Ready && app.soloist_snap.status != .Disabled {return}
+	app.soloist_setup_open = false
+	app.soloist_edit_key = false
+	replace_string(&app.setup_error, "")
+	ui_reset_input(app)
+	app.pending_redraw = true
 }
 
 // Validate the pasted app key, store it in the system keyring, and start
@@ -250,35 +278,17 @@ clear_credentials :: proc(reset_client_id: bool) -> bool {
 	playback := credential.clear(.Playback)
 	lib := credential.clear(.Library)
 	client := reset_client_id ? credential.clear(.Library_Client) : false
-	return playback || lib || client
-}
-
-stop_playback_workers :: proc(app: ^App) {
-	if app.worker != nil {
-		release_worker(app.worker, app.queue, &app.cancel)
-		app.worker = nil
-		app.queue = {}
-	}
-	if app.preload_worker != nil {
-		sync.atomic_store(&app.preload_work.cancel, true)
-		thread.destroy(app.preload_worker)
-		app.preload_worker = nil
-	}
-	clear_preload(&app.preload_work)
-	replace_string(&app.preload_attempted, "")
-	clear_play_source(&app.play_source)
-	clear_next_track(&app.next_track)
-	clear_upcoming(app)
-	clear_audio_stream(&app.stream)
+	soloist_key := reset_client_id ? credential.clear(.Soloist_Key) : false
+	return playback || lib || client || soloist_key
 }
 
 // Clear saved Spotify session tokens (and optionally the Client ID), stop
 // playback and workers, and return cleanly to the sign-in or setup screen.
 app_sign_out :: proc(app: ^App, reset_client_id: bool) {
-	stop_playback_workers(app)
+	clear_pending_play(&app.pending_play)
+	if app_soloist_active(app) {soloist.send(&app.soloist_client, .Pause)}
+	if reset_client_id {soloist.send(&app.soloist_client, .Clear_Key)}
 	library.stop(&app.library_client)
-	connect.stop(&app.connect_client)
-	connect.free_snapshot(&app.connect_snapshot)
 	session.clear_authorization()
 	prompt_arrived(.Library, "")
 	prompt_arrived(.Playback, "")
@@ -290,18 +300,14 @@ app_sign_out :: proc(app: ^App, reset_client_id: bool) {
 	app.play_index = -1
 	app.stage = .Idle
 	app.remote_control, app.device_open, app.queue_open = false, false, false
+	app.soloist_setup_open, app.soloist_edit_key = false, false
 	app.search_mode, app.input_active, app.restore_pending = false, false, false
-	app.library_prompt_shown, app.playback_prompt_opened = false, false
+	app.library_prompt_shown = false
 	ui.editor_set_text(&app.editor, "")
 	_ = sdl.StopTextInput(app.state.window)
 	for field in ([]^string{&app.setup_error, &app.toast, &app.title, &app.artist, &app.player_cover, &app.displayed_cover, &app.footer_uri, &app.selected}) {
 		replace_string(field, "")
 	}
-	_ = connect.start(
-		&app.connect_client,
-		app.app_state.connect_device,
-		WAKE_EVENT != 0 ? wake_app : nil,
-	)
 	_ = library.start(&app.library_client)
 	app.pending_redraw = true
 }
@@ -403,22 +409,6 @@ detail_target_offset :: proc(
 	return
 }
 
-queue_target_offset :: proc(app: ^App) -> (offset: int, needed: bool) {
-	if app.worker == nil ||
-	   app.play_index < 0 ||
-	   app.play_index >= len(app.play_queue) ||
-	   app.queue_detail == "" ||
-	   app.library_client.detail.source == .Artist ||
-	   !detail_matches_uri(app.library_client.detail, app.queue_detail) {return}
-	source_row := app.play_queue[app.play_index].source_row
-	if source_row <= 0 {return}
-	current := source_row - 1
-	return library.detail_missing_slot_offset(
-		app.library_client.detail,
-		current,
-		current + DETAIL_LOOKAHEAD + 1,
-	)
-}
 
 // Spend the frame's request budget only when the artwork worker accepts it.
 ensure_cover :: proc(client: ^library.Client, textures: ^Textures, url: string, budget: ^int) {
@@ -494,17 +484,6 @@ ensure_covers :: proc(
 	}
 }
 
-// Ask the decoder to stop and drop queued audio. The worker reports
-// .Stopping finished through the packet queue.
-app_stop_audio :: proc(app: ^App) {
-	cancel_worker(app.queue, &app.cancel)
-	clear_audio_stream(&app.stream)
-	app.stage = .Stopping
-}
-
-clear_audio_stream :: proc(stream: ^^sdl.AudioStream) {
-	if stream^ != nil {sdl.DestroyAudioStream(stream^); stream^ = nil}
-}
 
 // Keep unchanged strings; copy before freeing so the input may alias the owner.
 replace_string :: proc(destination: ^string, value: string) {
@@ -532,135 +511,102 @@ drag_started :: proc(current, start: sdl.FPoint, threshold: f32) -> bool {
 // The whole program state in one value. main owns it and passes ^App
 // to each frame stage instead of threading sixty locals through signatures.
 App :: struct {
-	state:                  ui.State,
-	worker:                 ^thread.Thread,
-	work:                   Login_Work,
-	play_source:            Play_Source,
-	preload_worker:         ^thread.Thread,
-	preload_work:           Preload_Work,
-	preload_attempted:      string,
-	next_track:             Next_Track, // shared with the decode worker
-	tracks_started:         int, // Ready packets from the current worker
-	// A gapless next track whose audio is queued behind the current one.
-	// The footer switches when playback reaches boundary_frames.
-	upcoming:               struct {
-		active:          bool,
-		name:            string, // owned
-		uri:             string, // owned
-		duration_ms:     int,
-		boundary_frames: int, // sent_frames where the next track starts
-		base_frames:     int, // position_frames of its first packet
-		pending:         bool, // Ready arrived; its first Audio packet has not
-	},
-	cancel:                 bool,
-	stream:                 ^sdl.AudioStream,
-	title:                  string,
-	artist:                 string,
-	selected:               string,
-	player_cover:           string,
-	displayed_cover:        string,
-	footer_uri:             string, // URI currently matched by title/artist/displayed_cover
-	play_queue:             [dynamic]Play_Item,
-	play_index:             int,
-	queue_detail:           string,
-	queue_gen:              uint,
-	queue_rows:             int, // collection rows already copied; excludes manual additions
-	queue_version:          u64, // detail.rows_version last synced into play_queue
-	queue_restore_pending:  bool,
-	using editor:           ui.Editor,
-	search_mode:            bool,
-	search_kind:            library.Kind,
-	release_filter:         Release_Filter,
-	search_pending:         bool,
-	search_deadline:        u64,
-	input_changed:          bool, // clicks run after app_search; consume next frame
-	textures:               Textures,
-	theme_dark:             bool,
-	mpris_active:           bool,
-	library_client:         library.Client,
-	connect_client:         connect.Client,
-	connect_snapshot:       connect.Snapshot,
-	connect_published_at:   u64,
-	connect_settle_key:     u64, // candidate state waiting to settle
-	connect_settle_at:      u64, // tick to send it, or 0
-	connect_load_pending:   bool, // publish the first active state for an accepted load
-	connect_repeat_context: bool,
-	app_state:              State,
-	state_saver:            State_Saver,
-	filter:                 library.Kind,
-	sidebar_width:          f32,
-	sidebar_motion:         Sidebar_Motion,
-	state_dirty:            bool,
-	order_dirty:            bool,
-	pending_redraw:         bool,
-	detail_pinned:          bool,
-	nav:                    Nav,
-	nav_ctx:                Nav_Ctx,
-	nav_back_pressed:       bool,
-	nav_forward_pressed:    bool,
-	library_prompt_shown:   bool,
-	playback_prompt_opened: bool,
-	menu:                   Context_Menu,
-	device_open:            bool, // the Connect device panel is showing
-	queue_open:             bool,
-	resizing:               bool,
-	scrollbar_drag:         Scrollbar_Drag,
-	detail_scroll_target:   f32,
-	detail_scroll_armed:    bool,
-	last_detail_uri:        string,
-	release_play_uri:       string,
-	autoscroll_container:   string,
-	autoscroll_anchor:      sdl.FPoint,
-	autoscroll_moving:      bool,
-	smooth:                 [Scroll_Area]Smooth,
-	toast:                  string,
-	setup_error:            string, // setup screen error, owned
-	toast_until:            u64,
-	last_write_pending:     bool,
-	remote_control:         bool, // the footer commands the API-active device
-	remote_polled_at:       u64, // last player-state poll, ticks
-	drag_candidate:         bool,
-	dragging:               bool,
-	drag_index:             int,
-	drag_start:             sdl.FPoint,
-	drag_uri:               string,
-	drag_label:             string,
-	drop_target:            int,
-	stage_sum:              [3]f64,
-	stage_max:              [3]f64,
-	stage_n:                int,
-	restore_pending:        bool,
-	button_anims:           map[u32]Button_Fx,
-	hero_cache:             Hero_Cache,
-	stage:                  Stage,
-	finished:               bool,
-	repeat:                 bool,
-	replay_pending:         bool,
-	play_after_stop:        bool,
-	fx_animating:           bool,
-	fx_next_frame:          u64, // tick of the next stepped animation frame, or 0
-	shuffle:                bool,
-	volume:                 f32,
-	volume_dragging:        bool,
+	state:                 ui.State,
+	soloist_client:        soloist.Client,
+	soloist_snap:          soloist.Snapshot,
+	soloist_version:       u64,
+	soloist_device_id:     string,
+	soloist_setup_open:    bool,
+	soloist_edit_key:      bool,
+	pending_play:          Pending_Play,
+	preview_setup:         bool,
+	preview_step:          int,
+	title:                 string,
+	artist:                string,
+	selected:              string,
+	player_cover:          string,
+	displayed_cover:       string,
+	footer_uri:            string, // URI currently matched by title/artist/displayed_cover
+	play_queue:            [dynamic]Play_Item,
+	play_index:            int,
+	queue_detail:          string,
+	using editor:          ui.Editor,
+	search_mode:           bool,
+	search_kind:           library.Kind,
+	release_filter:        Release_Filter,
+	search_pending:        bool,
+	search_deadline:       u64,
+	input_changed:         bool, // clicks run after app_search; consume next frame
+	textures:              Textures,
+	theme_dark:            bool,
+	mpris_active:          bool,
+	library_client:        library.Client,
+	app_state:             State,
+	state_saver:           State_Saver,
+	filter:                library.Kind,
+	sidebar_width:         f32,
+	sidebar_motion:        Sidebar_Motion,
+	state_dirty:           bool,
+	order_dirty:           bool,
+	pending_redraw:        bool,
+	detail_pinned:         bool,
+	nav:                   Nav,
+	nav_ctx:               Nav_Ctx,
+	nav_back_pressed:      bool,
+	nav_forward_pressed:   bool,
+	library_prompt_shown:  bool,
+	menu:                  Context_Menu,
+	device_open:           bool, // the Connect device panel is showing
+	queue_open:            bool,
+	resizing:              bool,
+	scrollbar_drag:        Scrollbar_Drag,
+	detail_scroll_target:  f32,
+	detail_scroll_armed:   bool,
+	last_detail_uri:       string,
+	release_play_uri:      string,
+	autoscroll_container:  string,
+	autoscroll_anchor:     sdl.FPoint,
+	autoscroll_moving:     bool,
+	smooth:                [Scroll_Area]Smooth,
+	toast:                 string,
+	setup_error:           string, // setup screen error, owned
+	toast_until:           u64,
+	last_write_pending:    bool,
+	remote_control:        bool, // the footer commands the API-active device
+	remote_polled_at:      u64, // last player-state poll, ticks
+	drag_candidate:        bool,
+	dragging:              bool,
+	drag_index:            int,
+	drag_start:            sdl.FPoint,
+	drag_uri:              string,
+	drag_label:            string,
+	drop_target:           int,
+	stage_sum:             [3]f64,
+	stage_max:             [3]f64,
+	stage_n:               int,
+	restore_pending:       bool,
+	button_anims:          map[u32]Button_Fx,
+	hero_cache:            Hero_Cache,
+	stage:                 Stage,
+	repeat:                bool,
+	fx_animating:          bool,
+	fx_next_frame:         u64, // tick of the next stepped animation frame, or 0
+	shuffle:               bool,
+	volume:                f32,
+	volume_dragging:       bool,
 	// A remote volume change waits until REMOTE_VOLUME_NS after the last one
 	// sent, so a drag sends a few Web API calls instead of one per motion.
-	remote_volume_pending:  bool,
-	remote_volume_at:       u64, // next allowed send, in SDL ticks
-	seek_dragging:          bool,
-	start_paused:           bool,
-	seek_ms:                int,
-	sent_frames:            int, // stream position after the last queued packet
-	origin_frames:          int, // stream position where the shown track's frame 0 lies
-	sample_rate:            int,
-	duration_ms:            int,
-	displayed_ms:           int,
-	last:                   u64,
-	playback_tick:          u64, // last 30 fps playback wake, even while hidden
-	first_frame:            bool,
-	running:                bool,
-	width:                  c.int,
-	height:                 c.int,
-	queue:                  chan.Chan(player.Packet),
+	remote_volume_pending: bool,
+	remote_volume_at:      u64, // next allowed send, in SDL ticks
+	seek_dragging:         bool,
+	duration_ms:           int,
+	displayed_ms:          int,
+	last:                  u64,
+	playback_tick:         u64, // last 30 fps playback wake
+	first_frame:           bool,
+	running:               bool,
+	width:                 c.int,
+	height:                c.int,
 }
 
 // Per-frame scratch. Zeroed every iteration; stages share it instead of
@@ -674,7 +620,6 @@ Frame :: struct {
 	click_count:      u8,
 	right_clicked:    bool,
 	space_pressed:    bool,
-	stop_pressed:     bool,
 	middle_clicked:   bool,
 	track_selected:   bool,
 	restart_playback: bool,
@@ -689,13 +634,67 @@ Frame :: struct {
 	foot_album_uri:   string,
 	foot_artists:     []library.Artist_Link,
 	library_prompt:   bool,
-	playback_prompt:  bool,
 	display_page:     ^library.Page,
 	display_kind:     library.Kind,
 }
 
+SPOTI_DEBUG :: #config(SPOTI_DEBUG, false)
+PREVIEW_STEPS :: 8
+
+apply_preview_setup :: proc(app: ^App) {
+	step := app.preview_step %% PREVIEW_STEPS
+	app.preview_step = step
+	app.library_client.state = .Ready
+	app.soloist_setup_open = false
+	app.soloist_edit_key = false
+	soloist.free_snapshot(&app.soloist_snap)
+	app.soloist_snap = {
+		status        = .Ready,
+		device_name   = strings.clone("spoti"),
+		build_version = strings.clone("2.0.0.24"),
+	}
+	label := ""
+	switch step {
+	case 0:
+		app.library_client.state = .Missing_Client_ID
+		label = "1/8 Client ID setup"
+	case 1:
+		app.library_client.state = .Authorizing
+		label = "2/8 Browser sign-in"
+	case 2:
+		app.soloist_setup_open = true
+		app.soloist_snap.status = .Missing_Key
+		label = "3/8 Soloist API key"
+	case 3:
+		app.soloist_setup_open = true
+		app.soloist_snap.status = .Downloading
+		app.soloist_snap.download_done = 19_293_798
+		app.soloist_snap.download_total = 30_303_846
+		label = "4/8 Downloading Soloist"
+	case 4:
+		app.soloist_setup_open = true
+		app.soloist_snap.status = .Starting
+		label = "5/8 Starting Soloist"
+	case 5:
+		app.soloist_setup_open = true
+		app.soloist_snap.status = .Waiting_Pair
+		label = "6/8 Pair once in Spotify"
+	case 6:
+		app.soloist_setup_open = true
+		app.soloist_snap.status = .Ready
+		label = "7/8 Playback settings"
+	case 7:
+		app.soloist_setup_open = true
+		app.soloist_snap.status = .Error
+		delete(app.soloist_snap.error)
+		app.soloist_snap.error = strings.clone("Could not download Soloist from Spotify")
+		label = "8/8 Soloist error"
+	}
+	show_toast(app, fmt.tprintf("%s  (←/→ switch, T theme)", label))
+}
+
 main :: proc() {
-	verbose, do_logout, do_reset := false, false, false
+	verbose, do_logout, do_reset, preview_setup := false, false, false, false
 	for arg in os.args[1:] {
 		switch arg {
 		case "-v", "--verbose":
@@ -704,6 +703,8 @@ main :: proc() {
 			do_logout = true
 		case "--reset":
 			do_reset = true
+		case "--preview-setup":
+			when SPOTI_DEBUG {preview_setup = true}
 		case "-h", "--help":
 			fmt.println("usage: spoti [-v|--verbose] [--logout] [--reset] [-h|--help]")
 			return
@@ -735,9 +736,7 @@ main :: proc() {
 			fmt.eprintln("could not enable header dragging:", sdl.GetError())
 		}
 	}
-	if !sdl.InitSubSystem(
-		sdl.INIT_AUDIO,
-	) {fmt.eprintln("could not initialize SDL3 audio:", sdl.GetError()); return}
+
 
 	memory := make([]u8, int(clay.MinMemorySize()))
 	defer delete(memory)
@@ -749,7 +748,6 @@ main :: proc() {
 	)
 	clay.SetMeasureTextFunction(measure_text, &app.state)
 	ui.editor_init(&app.editor)
-	app.selected = strings.clone(session.TRACK_URL)
 	app.play_index = -1
 	app.textures = Textures {
 		by_key    = make(map[u64]^sdl.Texture),
@@ -769,16 +767,18 @@ main :: proc() {
 	app.app_state = load_state()
 	state_saver_start(&app.state_saver)
 	http.web_api_defer_until(time.from_nanoseconds(app.app_state.web_api_resume_ns))
-	if app.app_state.connect_device == "" {
-		app.app_state.connect_device = connect.new_id()
-		save_state(&app.app_state)
+	app.preview_setup = preview_setup
+	if app.preview_setup {
+		apply_preview_setup(&app)
+	} else {
+		soloist.start(
+			&app.soloist_client,
+			"spoti",
+			int(app.app_state.volume * 100 + 0.5),
+			app.app_state.soloist_lossless,
+			WAKE_EVENT != 0 ? wake_soloist : nil,
+		)
 	}
-	session.set_device_id(app.app_state.connect_device)
-	_ = connect.start(
-		&app.connect_client,
-		app.app_state.connect_device,
-		WAKE_EVENT != 0 ? wake_app : nil,
-	)
 	app.filter = app.app_state.tab
 	app.sidebar_width = app.app_state.sidebar_width
 	defer delete(app.last_detail_uri)
@@ -802,14 +802,15 @@ main :: proc() {
 	app.restore_pending = len(app.app_state.last_collection) > 0
 	app.button_anims = make(map[u32]Button_Fx)
 	defer {
-		stop_playback_workers(&app)
+		soloist.stop(&app.soloist_client)
+		soloist.free_snapshot(&app.soloist_snap)
+		delete(app.soloist_device_id)
+		clear_pending_play(&app.pending_play)
 		library.stop(&app.library_client)
 		// A request can receive its retry deadline while the worker shuts down.
 		final_frame: Frame
 		app_persist(&app, &final_frame)
 		state_saver_stop(&app.state_saver)
-		connect.stop(&app.connect_client)
-		connect.free_snapshot(&app.connect_snapshot)
 		session.clear_authorization()
 		for _, texture in app.textures.by_key {sdl.DestroyTexture(texture)}
 		delete(app.textures.by_key)
@@ -851,10 +852,14 @@ main :: proc() {
 		app.pending_redraw = false
 		app.first_frame = false
 		if !app.running {break}
-		app_navigate(&app, &frame)
-		app_search(&app, &frame)
-		app_library(&app, &frame)
-		app_playback(&app, &frame)
+		if app.preview_setup {
+			frame.library_prompt = app.library_client.state == .Authorizing
+		} else {
+			app_navigate(&app, &frame)
+			app_search(&app, &frame)
+			app_library(&app, &frame)
+			app_soloist_sync(&app, &frame)
+		}
 		// Glide wheel targets toward their offsets before the idle check so
 		// a settling glide keeps frames (and redraws) coming by itself.
 		app_glide(&app, &frame)
@@ -862,8 +867,7 @@ main :: proc() {
 			replace_string(&app.toast, "")
 			frame.redraw = true
 		}
-		// A hidden window still feeds audio from the stages above, but its
-		// progress bar needs no frames. SDL sends EXPOSED when it returns.
+		// A hidden window needs no progress-bar frames; SDL sends EXPOSED when it returns.
 		if !frame.redraw && (app.stage != .Playing || !window_visible(&app.state)) {continue}
 
 		visible := app_layout(&app, &frame)
@@ -880,13 +884,14 @@ main :: proc() {
 			search_kind   = app.search_kind,
 			input         = &app.input,
 		}
-		app_click(&app, &frame, visible)
-		// A track-row press arms a drag; a released press either drops the
-		// track on a playlist card or plays the row. Dragging never plays.
-		app_transport(&app, &frame, visible)
-		app_connect_publish(&app)
-		app_send_remote_volume(&app)
-		app_persist(&app, &frame)
+		if !app.preview_setup {
+			app_click(&app, &frame, visible)
+			// A track-row press arms a drag; a released press either drops the
+			// track on a playlist card or plays the row. Dragging never plays.
+			app_transport(&app, &frame, visible)
+			app_send_remote_volume(&app)
+			app_persist(&app, &frame)
+		}
 	}
 }
 
@@ -975,21 +980,25 @@ app_search :: proc(app: ^App, frame: ^Frame) {
 // Worker joins, library polling and sorting, cover uploads and the
 // reopened-collection restore.
 app_library :: proc(app: ^App, frame: ^Frame) {
-	if app.preload_worker != nil && thread.is_done(app.preload_worker) {
-		thread.destroy(app.preload_worker)
-		app.preload_worker = nil
-	}
 	if app.library_client.worker == nil && app.library_client.state == .Idle {
 		_ = library.start(&app.library_client)
 	}
 	was_ready := app.library_client.state == .Ready
 	if library.poll(&app.library_client, app_library_result, app) {frame.redraw = true}
-	if !was_ready && app.library_client.state == .Ready && app.worker == nil ||
-	   app.remote_control && sdl.GetTicksNS() - app.remote_polled_at >= REMOTE_POLL_NS {
+	if !was_ready && app.library_client.state == .Ready {
+		if !app_soloist_active(app) {app_probe_remote(app)}
+		if app_soloist_ready(app) && app.soloist_device_id == "" {
+			_ = library.refresh_devices(&app.library_client)
+		}
+	} else if app.remote_control && sdl.GetTicksNS() - app.remote_polled_at >= REMOTE_POLL_NS {
 		app_probe_remote(app)
 	}
+	if app.library_client.state == .Ready &&
+	   soloist_needs_setup(app.soloist_snap.status) &&
+	   !app.soloist_setup_open {
+		app_open_soloist_setup(app)
+	}
 	library.advance_releases(&app.library_client)
-	if sync.atomic_exchange(&app.connect_client.pending, false) {frame.redraw = true}
 	// Sort before layout so a landed revalidation or a fresh pin paints in
 	// the correct order on the same frame instead of the next one.
 	sort_library_pages(&app.library_client, &app.app_state, app.order_dirty)
@@ -998,36 +1007,6 @@ app_library :: proc(app: ^App, frame: ^Frame) {
 	if frame.library_prompt != app.library_prompt_shown {
 		app.library_prompt_shown = frame.library_prompt
 		frame.redraw = true
-	}
-	frame.playback_prompt = prompt_pending(.Playback)
-	if frame.playback_prompt {
-		if !app.playback_prompt_opened {
-			app.playback_prompt_opened = true
-			_ = open_prompt_url(.Playback)
-			frame.redraw = true
-		}
-	} else if app.playback_prompt_opened {
-		app.playback_prompt_opened = false
-		frame.redraw = true
-	}
-	if app.queue_restore_pending &&
-	   app.library_client.detail.ready &&
-	   !app.library_client.detail_loading &&
-	   detail_matches_uri(app.library_client.detail, app.queue_detail) {
-		app.queue_gen = app.library_client.detail.generation
-		app.queue_restore_pending = false
-	}
-	// Playback can start before the last page lands; newly arrived rows
-	// extend the live queue in place when it still mirrors this page.
-	if len(app.queue_detail) > 0 &&
-	   app.library_client.detail.ready &&
-	   detail_matches_uri(app.library_client.detail, app.queue_detail) &&
-	   app.queue_gen == app.library_client.detail.generation &&
-	   app.queue_version != app.library_client.detail.rows_version {
-		if sync_play_queue_rows(app, &app.library_client.detail) {
-			app.state_dirty = true
-			frame.redraw = true
-		}
 	}
 	// Spread texture uploads across frames; draining a backlog at once
 	// stalls a frame for every rounded corner and GPU upload in it.
@@ -1081,211 +1060,6 @@ app_library :: proc(app: ^App, frame: ^Frame) {
 	}
 }
 
-// Playback worker lifecycle, decoder packets, end-of-track advance and
-// next-track preload.
-app_playback :: proc(app: ^App, frame: ^Frame) {
-	if frame.stop_pressed {
-		if app.preload_worker != nil {sync.atomic_store(&app.preload_work.cancel, true)}
-		app.seek_dragging, app.start_paused = false, false
-		app.seek_ms = 0
-		app.play_after_stop, app.replay_pending = false, false
-	}
-	if frame.stop_pressed && app.worker != nil && app.stage != .Stopping {
-		app_stop_audio(app)
-	}
-	if app.stage == .Stopping && thread.is_done(app.worker) {
-		frame.redraw = true
-		release_worker(app.worker, app.queue, &app.cancel)
-		app.worker = nil
-		app.finished = false
-		app.sent_frames, app.origin_frames, app.sample_rate = 0, 0, 0
-		clear_upcoming(app)
-		app.displayed_ms = app.seek_ms
-		app.stage = .Idle
-		if app.play_after_stop {
-			// Cleared when the new worker starts, so the footer holds
-			// pause across the idle handoff frame instead of flickering.
-			frame.space_pressed = true
-		}
-	}
-	if app.stage == .Failed && app.worker != nil {
-		app.start_paused = false
-		cancel_worker(app.queue, &app.cancel)
-		if thread.is_done(app.worker) {
-			release_worker(app.worker, app.queue, &app.cancel)
-			app.worker = nil
-		}
-	}
-	if app.stage != .Paused &&
-	   app.stage != .Stopping &&
-	   app.stage != .Failed &&
-	   app.worker != nil &&
-	   (app.stream == nil || sdl.GetAudioStreamQueued(app.stream) < player.PCM_BYTES * 2) {
-		packet, received := chan.try_recv(app.queue)
-		if received {
-			frame.redraw = true
-			switch packet.kind {
-			case .Ready:
-				app.tracks_started += 1
-				if app.stream != nil && app.sent_frames > 0 {
-					// The worker continued into the offered track. Its audio
-					// follows the current track in the same stream.
-					diagnostic.write("playback continues gaplessly")
-					clear_upcoming(app)
-					app.upcoming = {
-						active          = true,
-						pending         = true,
-						name            = packet.name,
-						uri             = packet.uri,
-						duration_ms     = packet.duration_ms,
-						boundary_frames = app.sent_frames,
-					}
-					break
-				}
-				delete(packet.uri)
-				diagnostic.write("playback metadata ready")
-				delete(app.title)
-				app.title = packet.name
-				// Update the artist with the title, not while the next track loads.
-				ready_artist := ""
-				if app.play_index >= 0 &&
-				   app.play_index < len(app.play_queue) &&
-				   app.play_queue[app.play_index].uri == app.selected {
-					ready_artist = app.play_queue[app.play_index].artist
-					replace_string(&app.play_queue[app.play_index].name, app.title)
-					app.play_queue[app.play_index].duration_ms = packet.duration_ms
-				}
-				replace_string(&app.artist, ready_artist)
-				replace_string(&app.footer_uri, app.selected)
-				app.duration_ms = packet.duration_ms
-				app.stage = .Buffering
-			case .Audio:
-				if app.stream == nil {
-					spec := sdl.AudioSpec {
-						format   = .S16,
-						channels = 2,
-						freq     = c.int(packet.sample_rate),
-					}
-					app.stream = sdl.OpenAudioDeviceStream(
-						sdl.AUDIO_DEVICE_DEFAULT_PLAYBACK,
-						&spec,
-						nil,
-						nil,
-					)
-					if app.stream != nil {
-						_ = sdl.SetAudioStreamGain(app.stream, volume_gain(app.volume))
-						if !app.start_paused {_ = sdl.ResumeAudioStreamDevice(app.stream)}
-					}
-					app.sent_frames = packet.position_frames
-					app.sample_rate = packet.sample_rate
-				}
-				if app.upcoming.pending {
-					app.upcoming.pending = false
-					app.upcoming.base_frames = packet.position_frames
-				}
-				if app.stream == nil ||
-				   !sdl.PutAudioStreamData(
-						   app.stream,
-						   raw_data(packet.pcm),
-						   c.int(packet.frames * 2 * size_of(i16)),
-					   ) {
-					fmt.eprintln("SDL3 audio device or stream failed:", sdl.GetError())
-					app.stage = .Failed
-				} else {
-					app.sent_frames += packet.frames
-					app.stage = app.start_paused ? .Paused : .Playing
-					app.start_paused = false
-				}
-				delete(packet.pcm)
-			case .End:
-				diagnostic.write("playback decoder reached end")
-				app.finished = true
-				if app.stream !=
-				   nil {_ = sdl.FlushAudioStream(app.stream)} else {app.stage = .Ended}
-			case .Unavailable:
-				diagnostic.write("playback skipped unavailable track")
-				library.discard_unavailable_track(&app.library_client, app.selected)
-				app.play_after_stop = discard_play_track(
-					&app.play_queue,
-					app.selected,
-					&app.play_index,
-					&app.queue_rows,
-				)
-				if !app.play_after_stop && app.connect_repeat_context && len(app.play_queue) > 0 {
-					app.play_index, app.play_after_stop = 0, true
-				}
-				if app.play_after_stop {
-					_ = app_select_play_item(app, app.play_index)
-				} else {
-					replace_string(&app.selected, "")
-					replace_string(&app.title, "")
-					replace_string(&app.artist, "")
-					replace_string(&app.footer_uri, "")
-					replace_string(&app.player_cover, "")
-					replace_string(&app.displayed_cover, "")
-				}
-				app.start_paused, app.replay_pending, app.seek_dragging = false, false, false
-				app.seek_ms = 0
-				app_stop_audio(app)
-				app.state_dirty = true
-				show_toast(app, "Unavailable track removed")
-			case .Failed:
-				diagnostic.write("playback worker failed")
-				fmt.eprintln("sign-in, CDN stream, or Vorbis decoding failed")
-				app.stage = .Failed
-			}
-		}
-	}
-	app_offer_next_track(app)
-	app_gapless_boundary(app)
-	if app.finished &&
-	   app.stage == .Playing &&
-	   app.stream != nil &&
-	   sdl.GetAudioStreamQueued(app.stream) == 0 {
-		app.stage = .Ended
-		if !app.seek_dragging {
-			if app.repeat || app_select_play_item(app, app.play_index + 1) {
-				app.replay_pending = true
-			} else if app.connect_repeat_context && len(app.play_queue) > 0 {
-				app.replay_pending = app_select_play_item(app, 0)
-			} else {
-				app_finish_queue(app)
-			}
-		}
-		frame.redraw = true
-	}
-	if app.replay_pending &&
-	   app.stage == .Ended &&
-	   app.worker != nil &&
-	   thread.is_done(app.worker) {
-		// Cleared on worker start like play_after_stop.
-		frame.space_pressed = true
-		frame.redraw = true
-	}
-	// Resolve the track that plays next while this one plays. Repeat-one
-	// replays the cached source and needs no preload.
-	if next := next_play_index(app); app.stage == .Playing && next >= 0 && next != app.play_index {
-		next_uri := app.play_queue[next].uri
-		if app.preload_worker != nil && app.preload_work.track != next_uri {
-			sync.atomic_store(&app.preload_work.cancel, true)
-		}
-		if app.preload_worker == nil &&
-		   next_uri != app.preload_attempted &&
-		   next_uri != app.selected {
-			clear_preload(&app.preload_work)
-			delete(app.preload_attempted)
-			app.preload_attempted = strings.clone(next_uri)
-			app.preload_work = {
-				track = strings.clone(next_uri),
-			}
-			app.preload_worker = thread.create_and_start_with_data(
-				&app.preload_work,
-				preload_track,
-			)
-		}
-	}
-}
-
 // Wheel glides ease toward their targets before the idle check so a
 // settling glide keeps frames coming by itself.
 app_glide :: proc(app: ^App, frame: ^Frame) {
@@ -1316,23 +1090,12 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 		clay.ResetMeasureTextCache()
 		load_icons(&app.state, &app.textures)
 	}
-	// Keep the last local position across worker swaps. Update it only from
-	// the local stream, never from a remote playback response.
-	if app.duration_ms > 0 && app.sample_rate > 0 && app.stream != nil {
-		queued := max(0, sdl.GetAudioStreamQueued(app.stream))
-		measured_ms :=
-			(app.sent_frames - int(queued) / 4 - app.origin_frames) * 1000 / app.sample_rate
-		app.displayed_ms = max(app.displayed_ms, clamp(measured_ms, 0, app.duration_ms))
-	}
+
 	remote := &app.library_client.remote
 	shown_duration := footer_duration(app)
 	shown_ms := app.remote_control ? clamp(remote.progress, 0, shown_duration) : app.displayed_ms
 	frame.seek_enabled =
-		shown_duration > 0 &&
-		(app.remote_control ||
-				app.stage == .Playing ||
-				app.stage == .Paused ||
-				app.stage == .Ended)
+		shown_duration > 0 && (app.remote_control || app.stage == .Playing || app.stage == .Paused)
 	if app.seek_dragging && frame.seek_enabled {
 		box := clay.GetElementData(clay.ID("seek_slider")).boundingBox
 		preview_x: f32
@@ -1343,46 +1106,19 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 	progress := shown_duration > 0 ? f32(shown_ms) / f32(shown_duration) : 0
 	button := "play"
 	if app.stage == .Paused {button = "resume"}
-	// Transitional stages keep the pause icon while a (re)start is in
-	// flight, so next/previous never flicker through the play triangle.
-	if app.stage == .Playing ||
-	   app.stage == .Signing_In ||
-	   app.stage == .Buffering ||
-	   (app.play_after_stop && (app.stage == .Stopping || app.stage == .Idle)) ||
-	   (app.replay_pending && app.stage == .Ended) {button = "pause"}
-	// A seek from paused lands back on paused, so its handoff keeps
-	// the resume icon instead of flashing pause.
-	if app.start_paused && button == "pause" {button = "resume"}
+	if app.stage == .Playing {button = "pause"}
 	if app.remote_control {button = remote.playing ? "pause" : "play"}
-	status := "Ready to play"
+	status := ""
 	switch app.stage {
-	case .Signing_In:
-		status = frame.playback_prompt ? "Approve playback in your browser" : "Loading track..."
-	case .Buffering:
-		status = "Buffering audio..."
 	case .Playing:
 		status = "Playing from Spotify"
 	case .Paused:
 		status = "Paused"
-	case .Ended:
-		status = "Track ended. Press play to replay."
-	case .Failed:
-		status = "Could not play. Press play to retry."
-	case .Stopping:
-		status = "Stopping..."
 	case .Idle:
-		// No history yet shows nothing, not a placeholder.
 		status = len(app.title) > 0 ? "Ready to play" : ""
 	}
 	shown_title := app.title
-	// The footer names the artist like spotifast; the status line only
-	// surfaces while nothing is known or when playback failed.
-	shown_status := status
-	if app.stage != .Failed &&
-	   len(app.artist) > 0 &&
-	   !(app.stage == .Signing_In && frame.playback_prompt) {
-		shown_status = app.artist
-	}
+	shown_status := len(app.artist) > 0 ? app.artist : status
 	if app.remote_control {
 		shown_title, shown_status = remote.title, remote.artist
 		if remote.device != "" {
@@ -1394,7 +1130,7 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 		}
 	}
 	shown_input := app.input
-	if app.library_client.state != .Missing_Client_ID {
+	if app.library_client.state != .Missing_Client_ID && !app.soloist_setup_open {
 		if len(shown_input) == 0 {
 			shown_input = app.input_active ? "" : "Search Spotify or paste a track link"
 		}
@@ -1465,51 +1201,59 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 	// sidebar's playlist tab while it is open; the page interval paces it.
 	if app.menu.picker_open {library.more(&app.library_client, .Playlists)}
 	view := View {
-		title          = shown_title,
-		status         = shown_status,
-		album_linked   = frame.link_album,
-		seek_enabled   = frame.seek_enabled,
-		artist_links   = frame.foot_artists,
-		button         = button,
-		progress       = progress,
-		elapsed        = duration_text(shown_ms, times[0][:]),
-		total          = duration_text(shown_duration, times[1][:]),
-		input          = shown_input,
-		cover          = shown_cover,
-		repeat         = app.repeat,
-		shuffle        = app.shuffle,
-		volume         = app.volume,
-		input_active   = app.input_active,
-		input_editor   = &app.editor,
-		pinned         = app.detail_pinned,
-		search_mode    = app.search_mode,
-		releases       = app.library_client.release_feed.open,
-		release_filter = app.release_filter,
-		sign_in        = frame.library_prompt,
-		setup_error    = app.setup_error,
-		can_back       = nav_can_back(&app.nav),
-		can_forward    = nav_can_forward(&app.nav),
-		search_kind    = app.search_kind,
-		menu           = &app.menu,
-		queue_open     = app.queue_open,
-		queue_items    = app.play_queue[:],
-		queue_index    = app.play_index,
-		device_open    = app.device_open,
-		active_device  = active_device,
-		device_rows    = app.library_client.devices[:],
-		device_loading = app.library_client.devices_pending,
-		device_error   = app.library_client.devices_error,
-		drag_active    = app.dragging,
-		drag_x         = frame.mouse.x,
-		drag_y         = frame.mouse.y,
-		drag_label     = app.drag_label,
-		drop_target    = app.drop_target,
-		toast          = app.toast,
-		scroll_active  = app.autoscroll_container != "",
-		scroll_x       = app.autoscroll_anchor.x,
-		scroll_y       = app.autoscroll_anchor.y,
-		current_uri    = app.remote_control ? remote.uri : app.selected,
-		playing        = app.remote_control ? remote.playing : app.stage == .Playing,
+		title              = shown_title,
+		status             = shown_status,
+		album_linked       = frame.link_album,
+		seek_enabled       = frame.seek_enabled,
+		artist_links       = frame.foot_artists,
+		button             = button,
+		progress           = progress,
+		elapsed            = duration_text(shown_ms, times[0][:]),
+		total              = duration_text(shown_duration, times[1][:]),
+		input              = shown_input,
+		cover              = shown_cover,
+		repeat             = app.repeat,
+		shuffle            = app.shuffle,
+		volume             = app.volume,
+		input_active       = app.input_active,
+		input_editor       = &app.editor,
+		pinned             = app.detail_pinned,
+		search_mode        = app.search_mode,
+		releases           = app.library_client.release_feed.open,
+		release_filter     = app.release_filter,
+		sign_in            = frame.library_prompt,
+		setup_error        = app.setup_error,
+		can_back           = nav_can_back(&app.nav),
+		can_forward        = nav_can_forward(&app.nav),
+		search_kind        = app.search_kind,
+		menu               = &app.menu,
+		queue_open         = app.queue_open,
+		queue_items        = app.play_queue[:],
+		queue_index        = app.play_index,
+		device_open        = app.device_open,
+		active_device      = active_device,
+		device_rows        = app.library_client.devices[:],
+		device_loading     = app.library_client.devices_pending,
+		device_error       = app.library_client.devices_error,
+		drag_active        = app.dragging,
+		drag_x             = frame.mouse.x,
+		drag_y             = frame.mouse.y,
+		drag_label         = app.drag_label,
+		drop_target        = app.drop_target,
+		toast              = app.toast,
+		scroll_active      = app.autoscroll_container != "",
+		scroll_x           = app.autoscroll_anchor.x,
+		scroll_y           = app.autoscroll_anchor.y,
+		current_uri        = app.remote_control ? remote.uri : app.selected,
+		playing            = app.remote_control ? remote.playing : app.stage == .Playing,
+		soloist_setup      = app.soloist_setup_open,
+		soloist_edit_key   = app.soloist_edit_key,
+		soloist_status     = app.soloist_snap.status,
+		soloist_error      = app.soloist_snap.error,
+		soloist_version    = app.soloist_snap.build_version,
+		soloist_downloaded = app.soloist_snap.download_done,
+		soloist_total      = app.soloist_snap.download_total,
+		soloist_lossless   = app.app_state.soloist_lossless,
 	}
 	for &glide, area in app.smooth {
 		if !scroll_wheel(SCROLL_AREA_ID[area], frame.wheel.y, frame.density, &glide) {continue}
@@ -1765,8 +1509,6 @@ app_covers :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		}
 	} else if target, needed := detail_target_offset(&app.library_client, visible); needed {
 		if library.more_rows(&app.library_client, .Album, target) {frame.redraw = true}
-	} else if q_target, q_needed := queue_target_offset(app); q_needed {
-		if library.more_rows(&app.library_client, .Album, q_target) {frame.redraw = true}
 	}
 	ensure_covers(
 		&app.library_client,

@@ -21,6 +21,7 @@ Menu_Item :: enum {
 	Pick_Sort,
 	Add_To_Playlist,
 	Remove_From_Playlist,
+	Local_Playback,
 	Sign_Out,
 	Change_Client_ID,
 }
@@ -220,7 +221,14 @@ open_account_menu :: proc(menu: ^Context_Menu, anchor: clay.BoundingBox, d: f32)
 		{anchor.x, anchor.y + anchor.height + 4 * d},
 		target = clay.ID("toolbar_account"),
 	)
-	set_menu(menu, []Menu_Entry{{.Sign_Out, "Sign out"}, {.Change_Client_ID, "Change Client ID"}})
+	set_menu(
+		menu,
+		[]Menu_Entry {
+			{.Local_Playback, "Playback settings"},
+			{.Sign_Out, "Sign out"},
+			{.Change_Client_ID, "Change Client ID"},
+		},
+	)
 }
 
 // Library sort picker for a tab. The current sort carries a check; the tab
