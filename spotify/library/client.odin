@@ -826,60 +826,6 @@ invalidate_detail_page_cache :: proc(source: Source, id: string, offset: int) {
 	}
 }
 
-// Unavailability is not a server-side playlist removal: retain raw offsets.
-// Invalidate the collection's loaded cache windows, not encrypted audio or
-// unrelated collections, so these pages are fetched again on reopen.
-discard_unavailable_track :: proc(client: ^Client, uri: string) {
-	for detail in ([]^Detail{&client.detail, &client.prev_detail}) {
-		removed := false
-		if len(detail.pages) > 0 {
-			for index := len(detail.rows) - 1; index >= 0; index -= 1 {
-				if detail.rows[index].uri != uri {continue}
-				remove_page_slot(detail, index)
-				removed = true
-			}
-			if !removed {continue}
-			for page_info, page in detail.pages {
-				if page_info.loaded {
-					invalidate_detail_page_cache(
-						detail.source,
-						detail.id,
-						page * PLAYLIST_PAGE_SIZE,
-					)
-				}
-			}
-		} else {
-			kept := 0
-			for row in detail.rows {
-				if row.uri == uri {removed = true; continue}
-				detail.rows[kept] = row
-				kept += 1
-			}
-			if !removed {continue}
-			resize(&detail.rows, kept)
-			for offset := 0; offset < detail.next_offset; offset += PLAYLIST_PAGE_SIZE {
-				invalidate_detail_page_cache(detail.source, detail.id, offset)
-			}
-		}
-	}
-	for page in ([]^Page{&client.pages[.Tracks], &client.search_pages[.Tracks]}) {
-		kept := 0
-		for entry in page.items {
-			if entry.uri == uri {continue}
-			page.items[kept] = entry
-			kept += 1
-		}
-		if kept == len(page.items) {continue}
-		resize(&page.items, kept)
-		if page != &client.pages[.Tracks] {continue}
-		for offset := 0; offset < page.next_offset; offset += 36 {
-			address := index_address(.Tracks, offset)
-			cache_remove("api", address)
-			delete(address)
-		}
-	}
-}
-
 // Cold previews show loading at once. Known headers keep the short delay;
 // pagination keeps existing rows instead of replacing them with a placeholder.
 detail_loading_visible :: proc(client: ^Client) -> bool {

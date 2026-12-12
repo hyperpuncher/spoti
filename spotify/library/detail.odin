@@ -221,30 +221,6 @@ detail_missing_visual_offset :: proc(
 	return
 }
 
-// First unloaded page offset covering storage slot range [first, last).
-detail_missing_slot_offset :: proc(
-	detail: Detail,
-	first, last: int,
-) -> (
-	offset: int,
-	found: bool,
-) {
-	if detail.total <= 0 || last <= first {return}
-	lo := max(0, first)
-	hi := min(last, detail.total)
-	if hi <= lo {return}
-	for page := lo / DETAIL_PAGE_SIZE; page * DETAIL_PAGE_SIZE < hi; page += 1 {
-		if len(detail.pages) == 0 {
-			if page * DETAIL_PAGE_SIZE >= len(detail.rows) {return page * DETAIL_PAGE_SIZE, true}
-			continue
-		}
-		if page < len(detail.pages) && !detail.pages[page].loaded {
-			return page * DETAIL_PAGE_SIZE, true
-		}
-	}
-	return
-}
-
 merge_detail_page :: proc(
 	detail: ^Detail,
 	offset: int,
