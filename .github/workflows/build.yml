@@ -194,6 +194,7 @@ jobs:
         run: |
           just _prepare
           odin test ui -define:ODIN_TEST_THREADS=1 -extra-linker-flags:"-L$(brew --prefix)/lib"
+          odin test spotify/credential
           odin test spotify/http -extra-linker-flags:"-L$(brew --prefix curl)/lib"
           odin test spotify/soloist -extra-linker-flags:"-L$(brew --prefix curl)/lib"
           odin test spotify/artwork -extra-linker-flags:"-L$(brew --prefix)/lib"

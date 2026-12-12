@@ -14,7 +14,7 @@ binary := if os() == "windows" { "build/spoti.exe" } else { "build/spoti" }
 # Dev-only affordances such as the on-screen fps counter. Release builds
 # stay clean unless SPOTI_DEBUG is set in the environment at runtime.
 debug_flags := "-debug -define:SPOTI_DEBUG=true"
-platform_flags := if os() == "windows" { "-linker:msvc -resource:build/app.res" } else { "" }
+platform_flags := if os() == "windows" { "-linker:msvc -resource:build/app.res" } else if os() == "macos" { "-minimum-os-version:26.0.0" } else { "" }
 project_packages := "main,artwork,credential,diagnostic,http,library,mpris,oauth,session,soloist,track,ui,native_text"
 
 default:
@@ -52,7 +52,7 @@ check: _prepare
 test: _prepare
 	#!/usr/bin/env bash
 	set -u
-	packages=(. ui spotify/oauth spotify/session spotify/soloist spotify/library spotify/track spotify/artwork spotify/http diagnostic)
+	packages=(. ui spotify/credential spotify/oauth spotify/session spotify/soloist spotify/library spotify/track spotify/artwork spotify/http diagnostic)
 	name() { [ "$1" = . ] && echo main || echo "${1//\//_}"; }
 	pids=()
 	for package in "${packages[@]}"; do

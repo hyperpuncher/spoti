@@ -9,7 +9,10 @@ Linux)
 	flags=$(pkg-config --cflags pangocairo pangoft2 fontconfig)
 	source=ui/native_text/text_linux.c
 	;;
-Darwin) source=ui/native_text/text_darwin.c ;;
+Darwin)
+	flags="-mmacosx-version-min=26.0"
+	source=ui/native_text/text_darwin.c
+	;;
 MINGW* | MSYS*)
 	export MSYS_NO_PATHCONV=1
 	source=ui/native_text/text_windows.cpp
@@ -35,7 +38,7 @@ else
 	# shellcheck disable=SC2086
 	"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -fPIC ${CFLAGS:-} $flags -c "$source" -o build/native_text.o
 	# shellcheck disable=SC2086
-	"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -fPIC ${CFLAGS:-} -c "$common" -o build/native_text_common.o
+	"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -fPIC ${CFLAGS:-} $flags -c "$common" -o build/native_text_common.o
 	ar rcs "$archive" build/native_text.o build/native_text_common.o
 fi
 printf '%s\n' "$config" >build/native_text.flags

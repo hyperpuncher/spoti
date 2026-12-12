@@ -108,13 +108,14 @@ free_queue :: proc(q: ^[dynamic]Track_Info) {
 
 // Live interpolated playback position in milliseconds.
 current_position_ms :: proc(s: Playback_State) -> int {
+	return current_position_ms_at(s, time.to_unix_nanoseconds(time.now()) / 1_000_000)
+}
+
+current_position_ms_at :: proc(s: Playback_State, now_ms: i64) -> int {
 	pos := max(0, s.position_ms)
-	if s.playing && s.speed > 0 && s.timestamp_ms > 0 {
-		now_ms := time.to_unix_nanoseconds(time.now()) / 1_000_000
-		if now_ms > s.timestamp_ms {
-			elapsed := f64(now_ms - s.timestamp_ms) * clamp(s.speed, 0.0, 4.0)
-			pos += int(elapsed)
-		}
+	if s.playing && s.speed > 0 && s.timestamp_ms > 0 && now_ms > s.timestamp_ms {
+		elapsed := f64(now_ms - s.timestamp_ms) * clamp(s.speed, 0.0, 4.0)
+		pos += int(elapsed)
 	}
 	if s.track.duration_ms > 0 {pos = min(pos, s.track.duration_ms)}
 	return pos
@@ -315,14 +316,35 @@ apply_ws_message :: proc(
 		state.track, _ = extract_track(wire.item, false, allocator)
 		return .Track_Changed, true
 	case "playback_changed":
-		state.playing = state.active && wire.status == "playing"
+		was_playing := state.playing
+		now_playing := state.active && wire.status == "playing"
+		if wire.position.timestamp_ms > 0 {
+			state.position_ms = max(0, wire.position.position_ms)
+			state.timestamp_ms = wire.position.timestamp_ms
+			state.speed = wire.position.speed
+		} else {
+			now_ms := time.to_unix_nanoseconds(time.now()) / 1_000_000
+			if was_playing && !now_playing {
+				state.position_ms = current_position_ms_at(state^, now_ms)
+				state.timestamp_ms = now_ms
+			} else if !was_playing && now_playing {
+				state.timestamp_ms = now_ms
+				if state.speed <= 0 {state.speed = 1}
+			}
+		}
+		state.playing = now_playing
 		return .Playback_Changed, true
 	case "volume_changed":
 		if vol := parse_volume(wire.volume); vol >= 0 {state.volume = vol}
 		return .Volume_Changed, true
 	case "device_changed":
 		state.active = wire.is_active
-		if !state.active {state.playing = false}
+		if !state.active && state.playing {
+			now_ms := time.to_unix_nanoseconds(time.now()) / 1_000_000
+			state.position_ms = current_position_ms_at(state^, now_ms)
+			state.timestamp_ms = now_ms
+			state.playing = false
+		}
 		return .Device_Changed, true
 	case "context_changed":
 		replace_str(&state.context_uri, wire.ctx.uri, allocator)

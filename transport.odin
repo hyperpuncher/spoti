@@ -205,7 +205,6 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		} else if app_soloist_ready(app) {
 			if track_delta < 0 && app.displayed_ms >= PREVIOUS_RESTART_MS {
 				requested_ms, seek_requested = 0, true
-				app.displayed_ms = 0
 			} else {
 				soloist.send(&app.soloist_client, track_delta > 0 ? .Next : .Previous)
 			}
@@ -218,9 +217,10 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		position := clamp(requested_ms, 0, seek_duration)
 		if app.remote_control {
 			_ = library.send_player_command(&app.library_client, .Seek, position)
+			app_begin_optimistic_seek(app, position)
 		} else if app_soloist_ready(app) {
 			soloist.send(&app.soloist_client, .Seek, value = position)
-			app.displayed_ms = position
+			app_begin_optimistic_seek(app, position)
 			mpris.seeked(position)
 		}
 	}
@@ -234,9 +234,10 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				position := seek_position_ms(frame.mouse.x, box.x, box.width, seek_duration)
 				if app.remote_control {
 					_ = library.send_player_command(&app.library_client, .Seek, position)
+					app_begin_optimistic_seek(app, position)
 				} else if app_soloist_ready(app) {
 					soloist.send(&app.soloist_client, .Seek, value = position)
-					app.displayed_ms = position
+					app_begin_optimistic_seek(app, position)
 					mpris.seeked(position)
 				}
 				app.seek_dragging = false

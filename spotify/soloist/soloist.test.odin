@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import "core:time"
 
 @(test)
 parse_version_and_expiry_enforce_90_day_window :: proc(t: ^testing.T) {
@@ -167,4 +168,36 @@ pointers_trial_and_gc_round_trip_on_disk :: proc(t: ^testing.T) {
 	loaded := load_trial(dir)
 	defer free_trial(&loaded)
 	testing.expect_value(t, loaded.proven, b2.digest)
+}
+
+@(test)
+playback_changed_freezes_position_on_pause_and_reanchors_on_resume :: proc(t: ^testing.T) {
+	now_ms := time.to_unix_nanoseconds(time.now()) / 1_000_000
+	state := Playback_State {
+		logged_in    = true,
+		active       = true,
+		playing      = true,
+		position_ms  = 30_000,
+		timestamp_ms = now_ms - 5_000,
+		speed        = 1,
+		track        = {uri = strings.clone("spotify:track:t1"), duration_ms = 200_000},
+	}
+	queue: [dynamic]Track_Info
+	defer free_playback_state(&state)
+	defer free_queue(&queue)
+
+	pause_json := `{"type":"playback_changed","status":"paused"}`
+	kind, ok := apply_ws_message(transmute([]u8)pause_json, &state, &queue)
+	testing.expect(t, ok && kind == .Playback_Changed && !state.playing)
+	testing.expect(t, state.position_ms >= 34_500 && state.position_ms <= 36_000)
+	paused_pos := current_position_ms(state)
+	testing.expect_value(t, paused_pos, state.position_ms)
+
+	// Simulate pausing for 10 seconds before resuming: resume must not jump ahead.
+	state.timestamp_ms -= 10_000
+	play_json := `{"type":"playback_changed","status":"playing"}`
+	kind, ok = apply_ws_message(transmute([]u8)play_json, &state, &queue)
+	testing.expect(t, ok && kind == .Playback_Changed && state.playing)
+	resumed_pos := current_position_ms(state)
+	testing.expect(t, resumed_pos >= paused_pos && resumed_pos <= paused_pos + 500)
 }

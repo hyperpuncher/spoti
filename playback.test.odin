@@ -92,3 +92,39 @@ sync_soloist_queue_enriches_album_and_artist_links_from_detail :: proc(t: ^testi
 	testing.expect_value(t, app.play_queue[1].uri, "spotify:track:t2")
 	testing.expect(t, app.play_queue[1].queued)
 }
+
+@(test)
+optimistic_seek_holds_position_until_soloist_confirms :: proc(t: ^testing.T) {
+	app: App
+	stale := soloist.Playback_State {
+		active       = true,
+		playing      = true,
+		position_ms  = 30_000,
+		timestamp_ms = 100_000,
+		speed        = 1,
+		track        = {uri = "spotify:track:t1", duration_ms = 200_000},
+	}
+	app.soloist_snap = {
+		status = .Ready,
+		state  = stale,
+	}
+
+	app_begin_optimistic_seek(&app, 120_000, now_ms = 105_000)
+	// Next frame before Soloist confirms: must advance smoothly from 120s, not snap back to 35s.
+	pos1 := app_resolve_displayed_ms(&app, stale, false, false, true, 105_050)
+	testing.expect_value(t, pos1, 120_050)
+	testing.expect(t, app.seek_pending_until_ms > 0)
+
+	// Unrelated snapshot update (e.g. volume_changed carrying stale timestamp) still holds.
+	pos2 := app_resolve_displayed_ms(&app, stale, true, false, true, 105_100)
+	testing.expect_value(t, pos2, 120_100)
+	testing.expect(t, app.seek_pending_until_ms > 0)
+
+	// Confirmed position_sync clears the hold and hands over to Soloist.
+	confirmed := stale
+	confirmed.position_ms = 120_180
+	confirmed.timestamp_ms = 105_180
+	pos3 := app_resolve_displayed_ms(&app, confirmed, true, false, true, 105_200)
+	testing.expect_value(t, pos3, 120_200)
+	testing.expect_value(t, app.seek_pending_until_ms, i64(0))
+}

@@ -187,7 +187,9 @@ never log credentials, API keys, tokens, redirect URLs, account or device IDs,
 raw Soloist stdout/stderr, or response bodies.
 
 use OS-specific files for platform boundaries. credentials use Secret Service,
-Keychain Services, or Credential Manager directly. refresh tokens never enter
-subprocess arguments. backend changes keep the existing service and slot names.
+Keychain Services (falling back to a `0600` `credentials.json` in the state
+directory on macOS if Keychain access is denied), or Credential Manager
+directly. refresh tokens never enter subprocess arguments. backend changes keep
+the existing service and slot names.
 MPRIS is Linux-only. type checking another target is not a substitute for
 building and running on that platform.
