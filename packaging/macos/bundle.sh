@@ -32,7 +32,6 @@ refs/tags/v*)
 esac
 mkdir -p "$app/Resources/licenses"
 cp LICENSE "$app/Resources/licenses/LICENSE"
-cp spotify/shannon/LICENSE "$app/Resources/licenses/shannon.txt"
 cp vendor/clay/LICENSE.md "$app/Resources/licenses/clay.txt"
 cp docs/licenses/*.txt "$app/Resources/licenses/"
 

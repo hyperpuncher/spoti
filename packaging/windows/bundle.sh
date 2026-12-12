@@ -13,4 +13,4 @@ for codec in build/deps/SDL3_image-3.4.10/lib/x64/optional/libwebp*.dll; do
 done
 tar --zstd -cf "$out" "$@" assets/icons/*.svg assets/icons/LICENSE \
 	assets/fonts/*.ttf assets/fonts/OFL.txt assets/app/icon.png \
-	LICENSE spotify/shannon/LICENSE vendor/clay/LICENSE.md docs/licenses/*.txt
+	LICENSE vendor/clay/LICENSE.md docs/licenses/*.txt

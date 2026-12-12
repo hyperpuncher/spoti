@@ -14,6 +14,5 @@ tar --zstd -cf "$out" \
 	packaging/linux/app.spoti.desktop \
 	packaging/linux/install.sh \
 	LICENSE \
-	spotify/shannon/LICENSE \
 	vendor/clay/LICENSE.md \
 	docs/licenses/*.txt

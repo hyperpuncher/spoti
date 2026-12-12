@@ -15,7 +15,7 @@ binary := if os() == "windows" { "build/spoti.exe" } else { "build/spoti" }
 # stay clean unless SPOTI_DEBUG is set in the environment at runtime.
 debug_flags := "-debug -define:SPOTI_DEBUG=true"
 platform_flags := if os() == "windows" { "-linker:msvc -resource:build/app.res" } else { "" }
-project_packages := "main,ap,artwork,audio,connect,credential,diagnostic,http,library,mpris,oauth,player,session,shannon,track,ui,native_text"
+project_packages := "main,artwork,credential,diagnostic,http,library,mpris,oauth,session,soloist,track,ui,native_text"
 
 default:
 	@just --list
@@ -44,7 +44,7 @@ fmt:
 	shfmt -w scripts packaging
 
 check: _prepare
-	odin check . cmd/ap_probe cmd/ap_login cmd/logout -workspace {{vet_flags}} -vet-packages:{{project_packages}}
+	odin check . cmd/logout -workspace {{vet_flags}} -vet-packages:{{project_packages}}
 
 # Packages build and run in parallel; output stays per package. Clay and
 # SDL font state are process-global, so the root and ui packages run their
@@ -52,7 +52,7 @@ check: _prepare
 test: _prepare
 	#!/usr/bin/env bash
 	set -u
-	packages=(. ui spotify/ap spotify/shannon spotify/oauth spotify/session spotify/connect spotify/library spotify/track spotify/audio spotify/artwork spotify/http diagnostic)
+	packages=(. ui spotify/oauth spotify/session spotify/soloist spotify/library spotify/track spotify/artwork spotify/http diagnostic)
 	name() { [ "$1" = . ] && echo main || echo "${1//\//_}"; }
 	pids=()
 	for package in "${packages[@]}"; do
@@ -78,14 +78,6 @@ test-ui-asan:
 	CC=clang CFLAGS="-fsanitize=address -fno-omit-frame-pointer" sh scripts/build-text.sh
 	odin test ui -define:ODIN_TEST_THREADS=1 -sanitize:address {{curl_flags}}
 	sh scripts/build-text.sh
-
-# Network diagnostic: connects to a Spotify AP without signing in.
-probe:
-	odin run cmd/ap_probe {{curl_flags}}
-
-# Browser approval, AP login, audio key and first CDN range diagnostics.
-login: _prepare
-	odin run cmd/ap_login {{curl_flags}}
 
 # Remove the saved refresh credential from the desktop keyring.
 logout:
