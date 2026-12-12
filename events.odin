@@ -240,7 +240,10 @@ app_events :: proc(app: ^App, frame: ^Frame) -> (bool, bool) {
 							break
 						}
 						if track_id, valid := track.parse_id(app.input); valid {
-							track_uri := fmt.tprintf("spotify:track:%s", track_id)
+							track_uri := fmt.tprintf(
+								"spotify:track:%s",
+								track.base62_id(track_id, context.temp_allocator),
+							)
 							uris := [1]string{track_uri}
 							_ = app_start_playback(app, "", "", uris[:])
 							replace_string(&app.selected, track_uri)
