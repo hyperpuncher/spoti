@@ -119,6 +119,13 @@ app_events :: proc(app: ^App, frame: ^Frame) -> (bool, bool) {
 				app.running = false
 			case .WINDOW_EXPOSED, .WINDOW_SHOWN, .WINDOW_RESTORED:
 				app.first_frame = true
+			case .WINDOW_FOCUS_LOST,
+			     .WINDOW_HIDDEN,
+			     .WINDOW_MINIMIZED,
+			     .WINDOW_RESIZED,
+			     .WINDOW_PIXEL_SIZE_CHANGED,
+			     .WINDOW_DISPLAY_SCALE_CHANGED:
+				app.press_point = nil
 			case .SYSTEM_THEME_CHANGED:
 				next_dark := system_dark()
 				if next_dark != app.theme_dark {
@@ -136,14 +143,22 @@ app_events :: proc(app: ^App, frame: ^Frame) -> (bool, bool) {
 						app.state_dirty = true
 					}
 					app.resizing = false
+					frame.mouse_click = ui.mouse_position(
+						&app.state,
+						event.button.x,
+						event.button.y,
+					)
+					frame.clicked = true
 				}
 			case .KEY_DOWN:
 				if event.key.key == sdl.K_ESCAPE && app.menu.open {
+					app.press_point = nil
 					free_context_menu(&app.menu)
 					app.pending_redraw = true
 					break
 				}
 				if event.key.key == sdl.K_ESCAPE && app.soloist_setup_open {
+					app.press_point = nil
 					app_dismiss_soloist_setup(app)
 					break
 				}
@@ -319,8 +334,10 @@ app_events :: proc(app: ^App, frame: ^Frame) -> (bool, bool) {
 				}
 			case .MOUSE_WHEEL:
 				app.autoscroll_container = ""
+				app.press_point = nil
 				frame.wheel.x += event.wheel.x; frame.wheel.y += event.wheel.y
 			case .MOUSE_BUTTON_DOWN:
+				app.press_point = nil
 				if event.button.button == sdl.BUTTON_MIDDLE {
 					// Steering lasts while the button is held; releasing it
 					// lands the anchor. Pressing again while held re-parks.
@@ -336,13 +353,11 @@ app_events :: proc(app: ^App, frame: ^Frame) -> (bool, bool) {
 					// Any other button lands the anchor; the click is swallowed.
 					app.autoscroll_container = ""
 				} else if event.button.button == sdl.BUTTON_LEFT {
-					frame.mouse_click = ui.mouse_position(
-						&app.state,
-						event.button.x,
-						event.button.y,
-					)
-					frame.clicked = true
+					pos := ui.mouse_position(&app.state, event.button.x, event.button.y)
+					frame.mouse_press = pos
+					frame.pressed = true
 					frame.click_count = event.button.clicks
+					app.press_point = pos
 				} else if event.button.button == sdl.BUTTON_RIGHT {
 					frame.mouse_right = ui.mouse_position(
 						&app.state,

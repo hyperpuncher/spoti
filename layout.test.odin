@@ -484,11 +484,24 @@ wide_detail_pages_keep_layout_bounded :: proc(t: ^testing.T) {
 		name = "Album title",
 		uri  = "spotify:album:fixture",
 	}
+	link_pt := sdl.FPoint{link.x + 1, link.y + 1}
+	testing.expect(
+		t,
+		!open_release_card(
+			&ctx,
+			link_pt,
+			{link.x - 10, link.y - 10},
+			"album_link",
+			[]library.Entry{entry},
+			{last = 1},
+		),
+	)
 	testing.expect(
 		t,
 		open_release_card(
 			&ctx,
-			{link.x + 1, link.y + 1},
+			link_pt,
+			link_pt,
 			"album_link",
 			[]library.Entry{entry},
 			{last = 1},

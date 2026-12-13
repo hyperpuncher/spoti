@@ -17,11 +17,41 @@ app_input_click :: proc(app: ^App, frame: ^Frame) {
 	ui.editor_press(
 		&app.state,
 		&app.editor,
-		frame.mouse_click.x,
+		frame.mouse_press.x,
 		frame.click_count,
 		mod & sdl.KMOD_SHIFT != {},
 	)
 	app.pending_redraw = true
+}
+
+// Arm a drag when pressing a track row outside its embedded artist/album links;
+// returns true if the press was consumed by drag-arming.
+arm_track_drag :: proc(app: ^App, p: sdl.FPoint, tracks: Visible_Items) -> bool {
+	if !app.library_client.detail.ready ||
+	   app.library_client.release_feed.open ||
+	   app.queue_open && hit("queue_panel", p) ||
+	   app.device_open && hit("device_panel", p) ||
+	   !hit("detail_rows", p) {return false}
+	for index in tracks.first ..< tracks.last {
+		if !hit_clipped("track_row", "detail_rows", p, u32(index)) {continue}
+		row_slot, loaded, _ := library.detail_visual_slot(app.library_client.detail, index)
+		if !loaded || app.library_client.detail.rows[row_slot].uri == "" {return false}
+		row := app.library_client.detail.rows[row_slot]
+		slot := u32(index - tracks.first)
+		if artist_link_at(row.artist_links, "artist_link", artist_link_id(slot, 0), p) != nil ||
+		   row.album_uri != "" && hit_clipped("album_link", "detail_rows", p, u32(index)) {
+			return false
+		}
+		ui.editor_set_text(&app.editor, "")
+		app.drag_candidate = true
+		app.dragging = false
+		app.drag_index = row_slot
+		app.drag_start = p
+		replace_string(&app.drag_uri, row.uri)
+		replace_string(&app.drag_label, row.name)
+		return true
+	}
+	return false
 }
 
 app_open_radio :: proc(app: ^App, seed, name, image: string) -> bool {
@@ -69,11 +99,47 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		)
 	}
 	frame.track_selected = false
-	if frame.clicked && app.menu.open {
+	// Direct manipulation and popup dismissal start on mouse down; buttons,
+	// links, cards, chips and menu items activate on mouse up over the same target.
+	if frame.pressed {
+		p := frame.mouse_press
+		consumed := true
+		if app.menu.open {
+			if hit("context_menu", p) || app.menu.picker_open && hit("playlist_picker_panel", p) {
+				consumed = false
+			} else {
+				app.menu.open = false
+				frame.pressed = false
+				app.pending_redraw = true
+			}
+		} else if app.device_open && !hit("device_panel", p) && !hit("footer_devices", p) {
+			app.device_open = false
+			frame.pressed = false
+			app.pending_redraw = true
+		} else if app.queue_open && hit("queue_scrollbar", p) {
+			begin_scrollbar_drag(&app.scrollbar_drag, "queue_rows", p.y)
+		} else if hit("library_scrollbar", p) {
+			begin_scrollbar_drag(&app.scrollbar_drag, "library_grid", p.y)
+		} else if hit("detail_scrollbar", p) {
+			app.detail_scroll_armed = false
+			begin_scrollbar_drag(&app.scrollbar_drag, "detail_rows", p.y)
+		} else if hit("sidebar_handle", p) {
+			app.resizing = true
+		} else if hit("setup_field", p) || hit("soloist_field", p) || hit("track_input", p) {
+			app_input_click(app, frame)
+		} else {
+			consumed = arm_track_drag(app, p, visible.tracks)
+		}
+		if consumed {app.press_point = nil}
+	}
+	press, has_press := app.press_point.?
+	clicked := frame.clicked && has_press
+	release := frame.mouse_click
+	if clicked && app.menu.open {
 		picked := false
 		if app.menu.picker_open {
 			for entry, index in app.menu.picker_items {
-				if !hit("picker_item", frame.mouse_click, u32(index)) {continue}
+				if !click_hit("picker_item", press, release, u32(index)) {continue}
 				if strings.has_prefix(entry.uri, "spotify:playlist:") {
 					_ = library.queue_playlist_write(
 						&app.library_client,
@@ -89,7 +155,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		keep_open := false
 		if !picked {
 			for index in 0 ..< app.menu.count {
-				if !hit("menu_item", frame.mouse_click, u32(index)) {continue}
+				if !click_hit("menu_item", press, release, u32(index)) {continue}
 				switch app.menu.entries[index].action {
 				case .Pin:
 					_ = state_toggle_pin(&app.app_state, app.menu.uri)
@@ -165,29 +231,31 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			}
 		}
 		if !keep_open {app.menu.open = false}
-	} else if frame.clicked {
-		toggle_queue := hit("footer_queue", frame.mouse_click)
-		if toggle_queue || hit("queue_close", frame.mouse_click) {
+	} else if clicked {
+		toggle_queue := click_hit("footer_queue", press, release)
+		if toggle_queue || click_hit("queue_close", press, release) {
 			app.queue_open = toggle_queue && !app.queue_open
 			app.smooth[.Queue] = {}
 			if data := clay.GetScrollContainerData(clay.ID("queue_rows"));
 			   data.found && data.scrollPosition != nil {data.scrollPosition.y = 0}
 			app.pending_redraw = true
-		} else if app.queue_open && hit("queue_scrollbar", frame.mouse_click) {
-			begin_scrollbar_drag(&app.scrollbar_drag, "queue_rows", frame.mouse_click.y)
-		} else if app.queue_open && hit("queue_panel", frame.mouse_click) {
-			index := queue_item_at(app.play_index, visible.queue, frame.mouse_click)
-			if index >= 0 && index < len(app.play_queue) {
+		} else if app.device_open && hit("device_panel", press) {
+			// Device picker clicks are handled by app_transport without clicking through.
+		} else if app.queue_open && hit("queue_panel", press) {
+			index := queue_item_at(app.play_index, visible.queue, press)
+			if index >= 0 &&
+			   index == queue_item_at(app.play_index, visible.queue, release) &&
+			   index < len(app.play_queue) {
 				uris := [1]string{app.play_queue[index].uri}
 				if app_start_playback(app, "", "", uris[:]) {
 					frame.track_selected = app_select_play_item(app, index)
 				}
 				app.pending_redraw = true
 			}
-		} else if hit("toolbar_account", frame.mouse_click) {
+		} else if click_hit("toolbar_account", press, release) {
 			anchor := clay.GetElementData(clay.ID("toolbar_account")).boundingBox
 			open_account_menu(&app.menu, anchor, frame.density)
-		} else if hit("toolbar_releases", frame.mouse_click) {
+		} else if click_hit("toolbar_releases", press, release) {
 			if !app.library_client.release_feed.open {nav_save_scroll(&app.nav, detail_scroll_y())}
 			was_open := app.library_client.release_feed.open
 			library.open_releases(&app.library_client)
@@ -204,9 +272,10 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 					),
 				)
 			}
-		} else if option, matched := feed_filter_at(frame.mouse_click);
+		} else if option, matched := feed_filter_at(press);
 		   app.library_client.release_feed.open && matched {
-			if app.release_filter != option {
+			if up_option, up_matched := feed_filter_at(release);
+			   up_matched && up_option == option && app.release_filter != option {
 				app.release_filter = option
 				if data := clay.GetScrollContainerData(clay.ID("detail_rows"));
 				   data.found && data.scrollPosition != nil {
@@ -217,101 +286,96 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				app.detail_scroll_armed = false
 				app.pending_redraw = true
 			}
-		} else if app.library_client.release_feed.open && hit("detail_rows", frame.mouse_click) {
+		} else if app.library_client.release_feed.open &&
+		   click_hit("detail_rows", press, release) {
 			for index in release_feed_visible_indices(app.library_client.release_feed.items[:], app.release_filter, visible.feed) {
-				if !hit_clipped(
-					"feed_row",
-					"detail_rows",
-					frame.mouse_click,
-					u32(index),
-				) {continue}
-				release := &app.library_client.release_feed.items[index]
-				if hit("feed_save", frame.mouse_click, u32(index)) {
+				if !click_hit("feed_row", press, release, u32(index)) {continue}
+				release_item := &app.library_client.release_feed.items[index]
+				if click_hit("feed_save", press, release, u32(index)) {
 					_ = library.toggle_like(
 						&app.library_client,
 						.Album,
-						release.entry.uri[len("spotify:album:"):],
-						!release_feed_saved(&app.library_client, release),
+						release_item.entry.uri[len("spotify:album:"):],
+						!release_feed_saved(&app.library_client, release_item),
 					)
-				} else if hit("feed_play", frame.mouse_click, u32(index)) {
-					if release_feed_open_album(&app.library_client, release.entry) {
-						replace_string(&app.release_play_uri, release.entry.uri)
+				} else if click_hit("feed_play", press, release, u32(index)) {
+					if release_feed_open_album(&app.library_client, release_item.entry) {
+						replace_string(&app.release_play_uri, release_item.entry.uri)
 					}
-				} else {
-					entry := release.entry
-					if link := artist_link_at(
-						release.artist_links,
+				} else if !hit("feed_save", press, u32(index)) &&
+				   !hit("feed_play", press, u32(index)) {
+					base := artist_link_id(u32(index), 0)
+					if pressed := artist_link_at(
+						release_item.artist_links,
 						"feed_artist_link",
-						artist_link_id(u32(index), 0),
-						frame.mouse_click,
-					); link != nil {
-						entry = {
-							name = link.name,
-							uri  = link.uri,
+						base,
+						press,
+					); pressed != nil {
+						if pressed ==
+						   artist_link_at(
+							   release_item.artist_links,
+							   "feed_artist_link",
+							   base,
+							   release,
+						   ) {
+							_ = open_entry_page(
+								&app.nav_ctx,
+								library.Entry{name = pressed.name, uri = pressed.uri},
+							)
 						}
+					} else {
+						_ = open_entry_page(&app.nav_ctx, release_item.entry)
 					}
-					_ = open_entry_page(&app.nav_ctx, entry)
 				}
 				break
 			}
-		} else if hit("library_scrollbar", frame.mouse_click) {
-			begin_scrollbar_drag(&app.scrollbar_drag, "library_grid", frame.mouse_click.y)
-		} else if hit("detail_scrollbar", frame.mouse_click) {
-			app.detail_scroll_armed = false
-			begin_scrollbar_drag(&app.scrollbar_drag, "detail_rows", frame.mouse_click.y)
-		} else if hit("sidebar_handle", frame.mouse_click) {
-			app.resizing = true
-		} else if hit("sort_button", frame.mouse_click) {
+		} else if click_hit("sort_button", press, release) {
 			app.app_state.sort[app.filter] =
 				app.app_state.sort[app.filter] == .Default ? .Played : .Default
 			app.order_dirty = true
 			app.state_dirty = true
-		} else if hit("setup_field", frame.mouse_click) {
-			app_input_click(app, frame)
-		} else if hit("setup_redirect", frame.mouse_click) {
+		} else if click_hit("setup_redirect", press, release) {
 			c_uri := strings.clone_to_cstring(oauth.WEB_REDIRECT_URI)
 			defer delete(c_uri)
 			show_toast(
 				app,
 				sdl.SetClipboardText(c_uri) ? "Redirect URI copied" : "Could not copy redirect URI",
 			)
-		} else if hit("setup_dashboard", frame.mouse_click) {
+		} else if click_hit("setup_dashboard", press, release) {
 			_ = sdl.OpenURL(SPOTIFY_DASHBOARD)
-		} else if hit("setup_save", frame.mouse_click) {
+		} else if click_hit("setup_save", press, release) {
 			submit_setup(app)
-		} else if hit("soloist_field", frame.mouse_click) {
-			app_input_click(app, frame)
-		} else if hit("soloist_dashboard", frame.mouse_click) {
+		} else if click_hit("soloist_dashboard", press, release) {
 			_ = sdl.OpenURL(SOLOIST_DASHBOARD)
-		} else if hit("soloist_save", frame.mouse_click) {
+		} else if click_hit("soloist_save", press, release) {
 			submit_soloist_key(app)
-		} else if hit("soloist_retry", frame.mouse_click) {
+		} else if click_hit("soloist_retry", press, release) {
 			soloist.send(&app.soloist_client, .Retry)
-		} else if hit("soloist_change_key", frame.mouse_click) {
+		} else if click_hit("soloist_change_key", press, release) {
 			app_open_soloist_setup(app, edit_key = true)
-		} else if hit("soloist_quality", frame.mouse_click, 0) {
+		} else if click_hit("soloist_quality", press, release, 0) {
 			if app.app_state.soloist_lossless {
 				app.app_state.soloist_lossless = false
 				app.state_dirty = true
 				soloist.send(&app.soloist_client, .Set_Lossless, flag = false)
 				show_toast(app, "Audio quality set to Very high (320 kbps)")
 			}
-		} else if hit("soloist_quality", frame.mouse_click, 1) {
+		} else if click_hit("soloist_quality", press, release, 1) {
 			if !app.app_state.soloist_lossless {
 				app.app_state.soloist_lossless = true
 				app.state_dirty = true
 				soloist.send(&app.soloist_client, .Set_Lossless, flag = true)
 				show_toast(app, "Audio quality set to Lossless")
 			}
-		} else if hit("soloist_skip", frame.mouse_click) {
+		} else if click_hit("soloist_skip", press, release) {
 			app_dismiss_soloist_setup(app)
-		} else if hit("library_sign_in", frame.mouse_click) {
+		} else if click_hit("library_sign_in", press, release) {
 			if kind, ok := frame.auth_prompt.?; ok {_ = open_prompt_url(kind)}
-		} else if hit("library_retry", frame.mouse_click) {
+		} else if click_hit("library_retry", press, release) {
 			if library.restart(&app.library_client) {frame.redraw = true}
-		} else if hit("setup_change_client_id", frame.mouse_click) {
+		} else if click_hit("setup_change_client_id", press, release) {
 			app_sign_out(app, frame, reset_client_id = true)
-		} else if hit("detail_retry", frame.mouse_click) {
+		} else if click_hit("detail_retry", press, release) {
 			detail := &app.library_client.detail
 			if library.open_detail(
 				&app.library_client,
@@ -328,20 +392,17 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			) {frame.redraw = true}
 		} else {
 			handled := false
-			if hit("toolbar_back", frame.mouse_click) {
+			if click_hit("toolbar_back", press, release) {
 				app.nav_back_pressed = true
 				handled = true
-			} else if hit("toolbar_forward", frame.mouse_click) {
+			} else if click_hit("toolbar_forward", press, release) {
 				app.nav_forward_pressed = true
 				handled = true
-			} else if hit("search_clear", frame.mouse_click) {
+			} else if click_hit("search_clear", press, release) {
 				ui.editor_select_all(&app.editor)
 				app.input_changed = ui.editor_delete(&app.editor, .Left) || app.input_changed
 				app.editor.selecting = false
 				app.pending_redraw = true
-				handled = true
-			} else if hit("track_input", frame.mouse_click) {
-				app_input_click(app, frame)
 				handled = true
 			}
 			if !handled {
@@ -349,7 +410,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				tabs := library_tabs[:]
 				if app.search_mode {tabs = search_tabs[:]}
 				for tab, index in tabs {
-					if !hit("chip", frame.mouse_click, u32(index)) {continue}
+					if !click_hit("chip", press, release, u32(index)) {continue}
 					current := app.search_mode ? app.search_kind : app.filter
 					if current != tab {
 						if app.search_mode {app.search_kind = tab} else {
@@ -373,15 +434,10 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 					break
 				}
 			}
-			if !handled {
+			if !handled && click_hit("library_grid", press, release) {
 				for index in visible.cards.first ..< visible.cards.last {
 					entry := frame.display_page.items[index]
-					if !hit_clipped(
-						"card",
-						"library_grid",
-						frame.mouse_click,
-						u32(index),
-					) {continue}
+					if !click_hit("card", press, release, u32(index)) {continue}
 					if app.search_mode && frame.display_kind == .Tracks {
 						if app_start_playback(
 							app,
@@ -401,11 +457,12 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				}
 			}
 			if !handled && app.library_client.detail.ready {
-				if link := artist_link_at(
+				if link := artist_link_clicked(
 					app.library_client.detail.artist_links,
 					"hero_artist_link",
 					0,
-					frame.mouse_click,
+					press,
+					release,
 				); link != nil {
 					handled = open_entry_page(
 						&app.nav_ctx,
@@ -417,7 +474,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				if detail := &app.library_client.detail;
 				   detail.source == .Artist &&
 				   !library.detail_loading_visible(&app.library_client) &&
-				   hit("hero_radio", frame.mouse_click) {
+				   click_hit("hero_radio", press, release) {
 					handled = app_open_radio(
 						app,
 						detail_card_uri(detail^),
@@ -425,7 +482,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 						detail.image,
 					)
 					if !handled {show_toast(app, "Couldn't open artist radio")}
-				} else if hit("hero_like", frame.mouse_click) {
+				} else if click_hit("hero_like", press, release) {
 					detail := app.library_client.detail
 					if detail.source != .Liked &&
 					   !app.library_client.detail_loading &&
@@ -437,7 +494,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 					   ) {
 						handled = true
 					}
-				} else if hit("hero_pin", frame.mouse_click) {
+				} else if click_hit("hero_pin", press, release) {
 					app.detail_pinned = state_toggle_pin(
 						&app.app_state,
 						detail_card_uri(app.library_client.detail),
@@ -445,11 +502,11 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 					app.order_dirty = true
 					app.state_dirty = true
 					handled = true
-				} else if hit("hero_copy_link", frame.mouse_click) &&
+				} else if click_hit("hero_copy_link", press, release) &&
 				   !library.detail_loading_visible(&app.library_client) {
 					copy_link(app, detail_card_uri(app.library_client.detail))
 					handled = true
-				} else if hit("spotify_link", frame.mouse_click) &&
+				} else if click_hit("spotify_link", press, release) &&
 				   !app.library_client.detail_loading {
 					open_spotify_uri(detail_card_uri(app.library_client.detail))
 					handled = true
@@ -457,29 +514,26 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 					handled =
 						open_release_card(
 							&app.nav_ctx,
-							frame.mouse_click,
+							press,
+							release,
 							"release_card",
 							app.library_client.detail.albums.items[:],
 							visible.releases,
 						) ||
 						open_release_card(
 							&app.nav_ctx,
-							frame.mouse_click,
+							press,
+							release,
 							"single_card",
 							app.library_client.detail.singles.items[:],
 							visible.singles,
 						)
 				}
-				if !handled {
+				if !handled && click_hit("detail_rows", press, release) {
 					for index in visible.tracks.first ..< visible.tracks.last {
-						if !hit_clipped(
-							"track_row",
-							"detail_rows",
-							frame.mouse_click,
-							u32(index),
-						) {continue}
-						// A linked artist opens its own page instead of
-						// playing the row. Same compound IDs as the layout.
+						if !click_hit("track_row", press, release, u32(index)) {continue}
+						// A linked artist or album opens its own page instead
+						// of playing the row. Same compound IDs as the layout.
 						row_slot, loaded, _ := library.detail_visual_slot(
 							app.library_client.detail,
 							index,
@@ -487,11 +541,12 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 						if !loaded || app.library_client.detail.rows[row_slot].uri == "" {break}
 						row := app.library_client.detail.rows[row_slot]
 						slot := u32(index - visible.tracks.first)
-						if link := artist_link_at(
+						if link := artist_link_clicked(
 							row.artist_links,
 							"artist_link",
 							artist_link_id(slot, 0),
-							frame.mouse_click,
+							press,
+							release,
 						); link != nil {
 							handled = open_entry_page(
 								&app.nav_ctx,
@@ -500,12 +555,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 						}
 						if !handled &&
 						   row.album_uri != "" &&
-						   hit_clipped(
-							   "album_link",
-							   "detail_rows",
-							   frame.mouse_click,
-							   u32(index),
-						   ) {
+						   click_hit("album_link", press, release, u32(index)) {
 							handled = open_entry_page(
 								&app.nav_ctx,
 								library.Entry {
@@ -515,20 +565,6 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 								},
 							)
 						}
-						if handled {break}
-						// Arm a drag instead of playing: the play only fires
-						// on release without a drag, so a drop onto a
-						// playlist never also starts the track.
-						ui.editor_set_text(&app.editor, "")
-						app.drag_candidate = true
-						app.dragging = false
-						app.drag_index = row_slot
-						app.drag_start = frame.mouse_click
-						delete(app.drag_uri)
-						app.drag_uri = strings.clone(row.uri)
-						delete(app.drag_label)
-						app.drag_label = strings.clone(row.name)
-						handled = true
 						break
 					}
 				}

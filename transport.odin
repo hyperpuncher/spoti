@@ -70,7 +70,18 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			frame.redraw = true
 		}
 	}
-	if frame.clicked && hit("volume_slider", frame.mouse_click) {app.volume_dragging = true}
+	if frame.pressed {
+		if hit("volume_slider", frame.mouse_press) {
+			app.volume_dragging = true
+			app.press_point = nil
+		} else if frame.seek_enabled && hit("seek_slider", frame.mouse_press) {
+			app.seek_dragging = true
+			app.press_point = nil
+		}
+	}
+	press, has_press := app.press_point.?
+	clicked := frame.clicked && has_press
+	release := frame.mouse_click
 	if app.volume_dragging {
 		box := clay.GetElementData(clay.ID("volume_slider")).boundingBox
 		if box.width > 0 {
@@ -85,10 +96,10 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		}
 		app.first_frame = true
 	}
-	if frame.clicked &&
-	   (hit("footer_shuffle", frame.mouse_click) ||
+	if clicked &&
+	   (click_hit("footer_shuffle", press, release) ||
 			   detail_play_enabled(&app.library_client) &&
-				   hit("hero_shuffle", frame.mouse_click)) {
+				   click_hit("hero_shuffle", press, release)) {
 		app.shuffle = !app.shuffle
 		if app.remote_control {
 			_ = library.send_player_command(&app.library_client, .Shuffle, app.shuffle ? 1 : 0)
@@ -96,7 +107,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			soloist.send(&app.soloist_client, .Shuffle, flag = app.shuffle)
 		}
 	}
-	if frame.clicked && hit("footer_repeat", frame.mouse_click) {
+	if clicked && click_hit("footer_repeat", press, release) {
 		app.repeat = !app.repeat
 		if app.remote_control {
 			_ = library.send_player_command(
@@ -109,24 +120,19 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			soloist.send(&app.soloist_client, .Repeat, value = app.repeat ? 1 : 0)
 		}
 	}
-	if frame.clicked && hit("footer_devices", frame.mouse_click) {
+	if clicked && click_hit("footer_devices", press, release) {
 		app.device_open = !app.device_open
 		if app.device_open {
 			_ = library.refresh_devices(&app.library_client)
 			if !app_soloist_active(app) && !app.remote_control {app_probe_remote(app)}
 		}
 	}
-	if app.device_open && frame.clicked {
+	if app.device_open && clicked && click_hit("device_picker", press, release) {
 		active_device := footer_active_device(app)
 		target_name := app.soloist_snap.device_name != "" ? app.soloist_snap.device_name : "spoti"
 		for device, index in app.library_client.devices {
 			if device.restricted ||
-			   !hit_clipped(
-					   "device_item",
-					   "device_picker",
-					   frame.mouse_click,
-					   u32(index),
-				   ) {continue}
+			   !click_hit("device_item", press, release, u32(index)) {continue}
 			if device.id != active_device {
 				is_local :=
 					app_soloist_ready(app) &&
@@ -143,12 +149,6 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			}
 			app.device_open = false
 			break
-		}
-		if app.device_open {
-			panel := clay.GetElementData(clay.ID("device_panel")).boundingBox
-			if panel.width > 0 &&
-			   !hit("footer_devices", frame.mouse_click) &&
-			   !point_in_box(frame.mouse_click, panel) {app.device_open = false}
 		}
 	}
 	track_delta := 0
@@ -194,8 +194,8 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			soloist.send(&app.soloist_client, .Pause)
 		}
 	}
-	if frame.clicked && hit("footer_previous", frame.mouse_click) {track_delta = -1}
-	if frame.clicked && hit("footer_next", frame.mouse_click) {track_delta = 1}
+	if clicked && click_hit("footer_previous", press, release) {track_delta = -1}
+	if clicked && click_hit("footer_next", press, release) {track_delta = 1}
 	if track_delta != 0 {
 		if app.remote_control {
 			_ = library.send_player_command(
@@ -224,9 +224,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			mpris.seeked(position)
 		}
 	}
-	if frame.clicked &&
-	   frame.seek_enabled &&
-	   hit("seek_slider", frame.mouse_click) {app.seek_dragging = true}
+
 	if app.seek_dragging {
 		if !frame.seek_enabled {app.seek_dragging = false} else {
 			if .LEFT not_in frame.buttons {
@@ -246,8 +244,8 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		}
 	}
 	hero_start :=
-		frame.clicked &&
-		hit("hero_play", frame.mouse_click) &&
+		clicked &&
+		click_hit("hero_play", press, release) &&
 		detail_play_enabled(&app.library_client)
 	if app.release_play_uri != "" {
 		if frame.track_selected ||
@@ -268,7 +266,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			app.state_dirty = true
 		}
 	}
-	if frame.clicked && hit("footer_title", frame.mouse_click) {
+	if clicked && click_hit("footer_title", press, release) {
 		if !frame.link_album {
 			diagnostic.writef(
 				"footer title dead queue=%v items=%d",
@@ -284,13 +282,13 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			_ = open_entry_page(&app.nav_ctx, preview)
 		}
 	}
-	if frame.clicked && hit("footer_metadata", frame.mouse_click) {
-		if link := artist_link_at(frame.foot_artists, "footer_artist", 0, frame.mouse_click);
+	if clicked && click_hit("footer_metadata", press, release) {
+		if link := artist_link_clicked(frame.foot_artists, "footer_artist", 0, press, release);
 		   link != nil {
 			_ = open_entry_page(&app.nav_ctx, library.Entry{name = link.name, uri = link.uri})
 		}
 	}
-	play_pressed := frame.space_pressed || frame.clicked && hit("footer_play", frame.mouse_click)
+	play_pressed := frame.space_pressed || clicked && click_hit("footer_play", press, release)
 	if play_pressed {
 		if app.remote_control {
 			_ = library.send_player_command(

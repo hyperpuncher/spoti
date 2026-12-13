@@ -125,6 +125,17 @@ hit_clipped :: proc(id, clip: string, point: sdl.FPoint, index: u32 = 0) -> bool
 	return hit(clip, point) && hit(id, point, index)
 }
 
+// A click activates a target only when both press and release land inside it,
+// so dragging off a control cancels the click cleanly.
+click_hit :: proc(id: string, press, release: sdl.FPoint, index: u32 = 0) -> bool {
+	data := clay.GetElementData(clay.ID(id, index))
+	return(
+		data.found &&
+		point_in_box(press, data.boundingBox) &&
+		point_in_box(release, data.boundingBox) \
+	)
+}
+
 // The grid card under the pointer, or -1. Overscan cards outside the viewport
 // are skipped, so a drop or hover never lands on one the user cannot see.
 grid_card_at :: proc(page: ^library.Page, visible: Visible_Items, point: sdl.FPoint) -> int {
@@ -152,6 +163,20 @@ artist_link_at :: proc(
 	return nil
 }
 
+artist_link_clicked :: proc(
+	links: []library.Artist_Link,
+	id: string,
+	base: u32,
+	press, release: sdl.FPoint,
+) -> ^library.Artist_Link {
+	for index in 0 ..< min(len(links), 64) {
+		if links[index].uri != "" && click_hit(id, press, release, base + u32(index)) {
+			return &links[index]
+		}
+	}
+	return nil
+}
+
 // Follows the desktop theme through SDL; unknown means dark, and
 // SPOTI_THEME forces light or dark for testing and user control.
 system_dark :: proc() -> bool {
@@ -165,13 +190,14 @@ system_dark :: proc() -> bool {
 // Artist release cards use the same history and preview path as other albums.
 open_release_card :: proc(
 	ctx: ^Nav_Ctx,
-	point: sdl.FPoint,
+	press, release: sdl.FPoint,
 	id: string,
 	items: []library.Entry,
 	visible: Visible_Items,
 ) -> bool {
+	if !click_hit("detail_rows", press, release) {return false}
 	for index in visible.first ..< min(visible.last, len(items)) {
-		if hit_clipped(id, "detail_rows", point, u32(index)) {
+		if click_hit(id, press, release, u32(index)) {
 			return open_entry_page(ctx, items[index])
 		}
 	}
@@ -305,8 +331,9 @@ app_sign_out :: proc(app: ^App, frame: ^Frame, reset_client_id: bool) {
 	app.soloist_setup_open, app.soloist_edit_key = false, false
 	app.search_mode, app.input_active, app.restore_pending = false, false, false
 	app.auth_prompt_shown = nil
+	app.press_point = nil
 	if frame != nil {
-		frame.clicked, frame.queue_at, frame.link_album = false, false, false
+		frame.pressed, frame.clicked, frame.queue_at, frame.link_album = false, false, false, false
 		frame.foot_album, frame.foot_album_uri, frame.foot_artists = "", "", nil
 	}
 	ui.editor_set_text(&app.editor, "")
@@ -565,6 +592,7 @@ App :: struct {
 	device_open:           bool, // the Connect device panel is showing
 	queue_open:            bool,
 	resizing:              bool,
+	press_point:           Maybe(sdl.FPoint), // left press inside window for a click
 	scrollbar_drag:        Scrollbar_Drag,
 	detail_scroll_target:  f32,
 	detail_scroll_armed:   bool,
@@ -622,9 +650,11 @@ App :: struct {
 // threading temps through signatures.
 Frame :: struct {
 	wheel:            sdl.FPoint,
+	mouse_press:      sdl.FPoint,
 	mouse_click:      sdl.FPoint,
 	mouse_right:      sdl.FPoint,
 	middle_click:     sdl.FPoint,
+	pressed:          bool,
 	clicked:          bool,
 	click_count:      u8,
 	right_clicked:    bool,
@@ -906,6 +936,7 @@ main :: proc() {
 			// A track-row press arms a drag; a released press either drops the
 			// track on a playlist card or plays the row. Dragging never plays.
 			app_transport(&app, &frame, visible)
+			if .LEFT not_in frame.buttons {app.press_point = nil}
 			app_send_remote_volume(&app)
 			app_persist(&app, &frame)
 		}
@@ -1104,6 +1135,7 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 	previous_density := ui.scale(&app.state)
 	frame.density = ui.update_scale(&app.state)
 	if frame.density != previous_density {
+		app.press_point = nil
 		clay.ResetMeasureTextCache()
 		load_icons(&app.state, &app.textures)
 	}
@@ -1498,7 +1530,7 @@ app_persist :: proc(app: ^App, frame: ^Frame) {
 		view.last_played.queue = app.play_queue
 		state_saver_queue(&app.state_saver, &view)
 	}
-	if frame.clicked {app.first_frame = true}
+	if frame.pressed || frame.clicked {app.first_frame = true}
 }
 
 // Display page selection, drag target, on-demand paging and cover uploads
