@@ -53,11 +53,7 @@ file_fallback_recovers_from_corrupt_json :: proc(t: ^testing.T) {
 	defer _ = os.remove_all(dir)
 
 	path := fmt.tprintf("%s/%s", dir, CREDENTIALS_FILE)
-	_ = os.write_entire_file(
-		path,
-		transmute([]u8)string("{not-json"),
-		{.Read_User, .Write_User},
-	)
+	_ = os.write_entire_file(path, transmute([]u8)string("{not-json"), {.Read_User, .Write_User})
 
 	_, found := file_load_at(path, .Playback)
 	testing.expect(t, !found)

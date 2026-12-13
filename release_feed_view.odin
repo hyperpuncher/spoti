@@ -168,7 +168,7 @@ release_feed_page :: proc(
 			} else if client.state == .Missing_Client_ID || client.state == .Sign_In_Failed {
 				status = "Library sign-in is required."
 			} else if feed.error == library.PLAYLIST_AUTH_REQUIRED {
-				status = "Play a track locally to approve streaming, then reopen this view."
+				status = "Spotify session approval is required. Sign out and sign in again to reconnect."
 			} else if feed.error == 429 {
 				status = "Spotify rate limit. Reopen this view after the wait period."
 			} else if feed.error != 0 {

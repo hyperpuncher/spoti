@@ -157,9 +157,9 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				case .Local_Playback:
 					app_open_soloist_setup(app)
 				case .Sign_Out:
-					app_sign_out(app, reset_client_id = false)
+					app_sign_out(app, frame, reset_client_id = false)
 				case .Change_Client_ID:
-					app_sign_out(app, reset_client_id = true)
+					app_sign_out(app, frame, reset_client_id = true)
 				}
 				break
 			}
@@ -306,11 +306,11 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		} else if hit("soloist_skip", frame.mouse_click) {
 			app_dismiss_soloist_setup(app)
 		} else if hit("library_sign_in", frame.mouse_click) {
-			_ = open_prompt_url(.Library)
+			if kind, ok := frame.auth_prompt.?; ok {_ = open_prompt_url(kind)}
 		} else if hit("library_retry", frame.mouse_click) {
 			if library.restart(&app.library_client) {frame.redraw = true}
 		} else if hit("setup_change_client_id", frame.mouse_click) {
-			app_sign_out(app, reset_client_id = true)
+			app_sign_out(app, frame, reset_client_id = true)
 		} else if hit("detail_retry", frame.mouse_click) {
 			detail := &app.library_client.detail
 			if library.open_detail(

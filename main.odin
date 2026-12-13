@@ -37,9 +37,11 @@ prompt_arrived :: proc(kind: oauth.Prompt, url: string) {
 	if WAKE_EVENT != 0 {wake_app(nil)}
 }
 
-prompt_pending :: proc(kind: oauth.Prompt) -> bool {
+active_prompt :: proc() -> Maybe(oauth.Prompt) {
 	sync.guard(&prompt_mutex)
-	return prompt_urls[kind] != ""
+	if prompt_urls[.Playback] != "" {return .Playback}
+	if prompt_urls[.Library] != "" {return .Library}
+	return nil
 }
 
 open_prompt_url :: proc(kind: oauth.Prompt) -> bool {
@@ -284,7 +286,7 @@ clear_credentials :: proc(reset_client_id: bool) -> bool {
 
 // Clear saved Spotify session tokens (and optionally the Client ID), stop
 // playback and workers, and return cleanly to the sign-in or setup screen.
-app_sign_out :: proc(app: ^App, reset_client_id: bool) {
+app_sign_out :: proc(app: ^App, frame: ^Frame, reset_client_id: bool) {
 	clear_pending_play(&app.pending_play)
 	if app_soloist_active(app) {soloist.send(&app.soloist_client, .Pause)}
 	if reset_client_id {soloist.send(&app.soloist_client, .Clear_Key)}
@@ -302,7 +304,11 @@ app_sign_out :: proc(app: ^App, reset_client_id: bool) {
 	app.remote_control, app.device_open, app.queue_open = false, false, false
 	app.soloist_setup_open, app.soloist_edit_key = false, false
 	app.search_mode, app.input_active, app.restore_pending = false, false, false
-	app.library_prompt_shown = false
+	app.auth_prompt_shown = nil
+	if frame != nil {
+		frame.clicked, frame.queue_at, frame.link_album = false, false, false
+		frame.foot_album, frame.foot_album_uri, frame.foot_artists = "", "", nil
+	}
 	ui.editor_set_text(&app.editor, "")
 	_ = sdl.StopTextInput(app.state.window)
 	for field in ([]^string{&app.setup_error, &app.toast, &app.title, &app.artist, &app.player_cover, &app.displayed_cover, &app.footer_uri, &app.selected}) {
@@ -554,7 +560,7 @@ App :: struct {
 	nav_ctx:               Nav_Ctx,
 	nav_back_pressed:      bool,
 	nav_forward_pressed:   bool,
-	library_prompt_shown:  bool,
+	auth_prompt_shown:     Maybe(oauth.Prompt),
 	menu:                  Context_Menu,
 	device_open:           bool, // the Connect device panel is showing
 	queue_open:            bool,
@@ -636,13 +642,13 @@ Frame :: struct {
 	foot_album:       string,
 	foot_album_uri:   string,
 	foot_artists:     []library.Artist_Link,
-	library_prompt:   bool,
+	auth_prompt:      Maybe(oauth.Prompt),
 	display_page:     ^library.Page,
 	display_kind:     library.Kind,
 }
 
 SPOTI_DEBUG :: #config(SPOTI_DEBUG, false)
-PREVIEW_STEPS :: 8
+PREVIEW_STEPS :: 9
 
 apply_preview_setup :: proc(app: ^App) {
 	step := app.preview_step %% PREVIEW_STEPS
@@ -660,38 +666,41 @@ apply_preview_setup :: proc(app: ^App) {
 	switch step {
 	case 0:
 		app.library_client.state = .Missing_Client_ID
-		label = "1/8 Client ID setup"
+		label = "1/9 Client ID setup"
 	case 1:
 		app.library_client.state = .Authorizing
-		label = "2/8 Browser sign-in"
+		label = "2/9 Browser sign-in"
 	case 2:
+		app.library_client.state = .Authorizing
+		label = "3/9 Full library session"
+	case 3:
 		app.soloist_setup_open = true
 		app.soloist_snap.status = .Missing_Key
-		label = "3/8 Soloist API key"
-	case 3:
+		label = "4/9 Soloist API key"
+	case 4:
 		app.soloist_setup_open = true
 		app.soloist_snap.status = .Downloading
 		app.soloist_snap.download_done = 19_293_798
 		app.soloist_snap.download_total = 30_303_846
-		label = "4/8 Downloading Soloist"
-	case 4:
-		app.soloist_setup_open = true
-		app.soloist_snap.status = .Starting
-		label = "5/8 Starting Soloist"
+		label = "5/9 Downloading Soloist"
 	case 5:
 		app.soloist_setup_open = true
-		app.soloist_snap.status = .Waiting_Pair
-		label = "6/8 Pair once in Spotify"
+		app.soloist_snap.status = .Starting
+		label = "6/9 Starting Soloist"
 	case 6:
 		app.soloist_setup_open = true
-		app.soloist_snap.status = .Ready
-		label = "7/8 Playback settings"
+		app.soloist_snap.status = .Waiting_Pair
+		label = "7/9 Pair once in Spotify"
 	case 7:
+		app.soloist_setup_open = true
+		app.soloist_snap.status = .Ready
+		label = "8/9 Playback settings"
+	case 8:
 		app.soloist_setup_open = true
 		app.soloist_snap.status = .Error
 		delete(app.soloist_snap.error)
 		app.soloist_snap.error = strings.clone("Could not download Soloist from Spotify")
-		label = "8/8 Soloist error"
+		label = "9/9 Soloist error"
 	}
 	show_toast(app, fmt.tprintf("%s  (←/→ switch, T theme)", label))
 }
@@ -856,7 +865,12 @@ main :: proc() {
 		app.first_frame = false
 		if !app.running {break}
 		if app.preview_setup {
-			frame.library_prompt = app.library_client.state == .Authorizing
+			switch app.preview_step {
+			case 1:
+				frame.auth_prompt = .Library
+			case 2:
+				frame.auth_prompt = .Playback
+			}
 		} else {
 			app_navigate(&app, &frame)
 			app_search(&app, &frame)
@@ -1006,9 +1020,9 @@ app_library :: proc(app: ^App, frame: ^Frame) {
 	// the correct order on the same frame instead of the next one.
 	sort_library_pages(&app.library_client, &app.app_state, app.order_dirty)
 	app.order_dirty = false
-	frame.library_prompt = prompt_pending(.Library)
-	if frame.library_prompt != app.library_prompt_shown {
-		app.library_prompt_shown = frame.library_prompt
+	frame.auth_prompt = active_prompt()
+	if frame.auth_prompt != app.auth_prompt_shown {
+		app.auth_prompt_shown = frame.auth_prompt
 		frame.redraw = true
 	}
 	// Spread texture uploads across frames; draining a backlog at once
@@ -1224,7 +1238,7 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 		search_mode        = app.search_mode,
 		releases           = app.library_client.release_feed.open,
 		release_filter     = app.release_filter,
-		sign_in            = frame.library_prompt,
+		auth_prompt        = frame.auth_prompt,
 		setup_error        = app.setup_error,
 		can_back           = nav_can_back(&app.nav),
 		can_forward        = nav_can_forward(&app.nav),
@@ -1451,7 +1465,7 @@ app_persist :: proc(app: ^App, frame: ^Frame) {
 	}
 	// Links persist only from a live queue item, never blanked by its
 	// absence: the resumed footer keeps linking until a new track lands.
-	if frame.queue_at {
+	if app.play_index >= 0 && app.play_index < len(app.play_queue) {
 		item := app.play_queue[app.play_index]
 		item_first, item_first_uri := "", ""
 		if len(item.artist_links) > 0 {

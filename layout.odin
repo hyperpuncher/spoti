@@ -189,7 +189,7 @@ View :: struct {
 	seek_enabled:       bool, // the progress bar accepts clicks and drags
 	artist_links:       []library.Artist_Link, // borrowed; each footer artist opens its own page
 	pinned:             bool,
-	sign_in:            bool, // a library browser approval is waiting for a click
+	auth_prompt:        Maybe(oauth.Prompt), // browser approval waiting for a click
 	can_back:           bool,
 	can_forward:        bool,
 	search_mode:        bool,
@@ -932,36 +932,43 @@ sign_in_screen :: proc(state: library.State, view: View, textures: ^Textures, d:
 			title := "Connect to Spotify"
 			line := "Approve access in your browser to load your library."
 			button_id, button_label := "", ""
-			switch state {
-			case .Authorizing:
-				button_id, button_label = "library_sign_in", "Sign in with Spotify"
-			case .Sign_In_Failed:
+			if kind, waiting := view.auth_prompt.?; waiting {
+				button_id = "library_sign_in"
+				switch kind {
+				case .Library:
+					button_label = "Sign in with Spotify"
+				case .Playback:
+					line = "Approve one more step in your browser."
+					button_label = "Continue in browser"
+				}
+			} else if state == .Sign_In_Failed {
 				title = "Could not sign in"
 				line = "Browser approval did not complete."
 				button_id, button_label = "library_retry", "Try again"
-			case .Idle, .Loading, .Ready, .Missing_Client_ID, .Failed:
 			}
 			app_logo_element(textures, APP_LOGO_SIZE * d)
 			clay.Text(title, {fontId = 2, fontSize = 26, textColor = theme.text})
 			clay.Text(line, {fontSize = 14, textColor = theme.muted})
 			if len(button_id) > 0 {
 				sign_in_button(button_id, button_label, d)
-				hovered := hover(clay.ID("setup_change_client_id"))
-				if clay.UI(clay.ID("setup_change_client_id"))(
-				{
-					layout = {
-						sizing = {width = clay.SizingFit(), height = clay.SizingFixed(32 * d)},
-						padding = {left = u16(14 * d), right = u16(14 * d)},
-						childAlignment = {x = .Center, y = .Center},
+				if view.auth_prompt != .Playback {
+					hovered := hover(clay.ID("setup_change_client_id"))
+					if clay.UI(clay.ID("setup_change_client_id"))(
+					{
+						layout = {
+							sizing = {width = clay.SizingFit(), height = clay.SizingFixed(32 * d)},
+							padding = {left = u16(14 * d), right = u16(14 * d)},
+							childAlignment = {x = .Center, y = .Center},
+						},
+						backgroundColor = hovered ? theme.panel : clay.Color{},
+						cornerRadius = clay.CornerRadiusAll(16 * d),
 					},
-					backgroundColor = hovered ? theme.panel : clay.Color{},
-					cornerRadius = clay.CornerRadiusAll(16 * d),
-				},
-				) {
-					clay.Text(
-						"Change Client ID",
-						{fontSize = 13, textColor = hovered ? theme.text : theme.muted},
-					)
+					) {
+						clay.Text(
+							"Change Client ID",
+							{fontSize = 13, textColor = hovered ? theme.text : theme.muted},
+						)
+					}
 				}
 			}
 		}
@@ -1479,7 +1486,7 @@ layout :: proc(
 	show_sign_in :=
 		client.state == .Missing_Client_ID ||
 		client.state == .Sign_In_Failed ||
-		client.state == .Authorizing && view.sign_in
+		view.auth_prompt != nil
 	if show_sign_in || view.soloist_setup {
 		if clay.UI()(
 		{

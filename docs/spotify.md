@@ -21,8 +21,9 @@ refresh grants are stored in the operating system's credential store.
 on macOS, if Keychain access is denied or unavailable, spoti falls back
 automatically to a user-only (`0600`) `credentials.json` file in its
 application state directory and keeps using it on later launches.
-background native reads reuse saved streaming approval and never start a
-browser approval window.
+sign-in approves both the personal Web API grant and the Spotify session grant
+up front so Spotify-made playlists, What's New, Radio, and play counts work
+immediately. background native reads reuse that saved session grant.
 
 ## Web API quotas
 
@@ -56,11 +57,9 @@ rootlist. this includes saved Spotify-made playlists such as Release Radar.
 playlist titles, covers, and songs also use the session. folders contribute
 their playlists to the flat grid, but folder rows are not shown.
 
-without streaming approval, spoti uses the personal Web API. Spotify filters
-algorithmic and Spotify-owned editorial playlists for newer development
-apps, so that list can be incomplete. after first approving streaming,
-restart spoti to load the native list. albums, artists, and saved songs
-continue to use the Web API.
+albums, artists, and saved songs use the personal Web API, while the playlist
+rootlist, What's New, Radio, artist overviews, and album play counts use the
+Spotify session grant.
 
 see [Spotify's API access changes](https://developer.spotify.com/blog/2024-11-27-changes-to-the-web-api).
 

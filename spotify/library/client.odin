@@ -183,6 +183,12 @@ run :: proc(pointer: rawptr) {
 	defer oauth.wipe_tokens(&tokens)
 	streaming: oauth.Tokens
 	defer oauth.wipe_tokens(&streaming)
+	if !authorize_session(client, &streaming) {
+		if !sync.atomic_load(&client.cancel) {
+			_ = send(client, Result{kind = .Auth, auth = .Unavailable})
+		}
+		return
+	}
 	for request in chan.recv(client.requests) {
 		defer free_all(context.temp_allocator)
 		if sync.atomic_load(&client.cancel) {free_request(request); break}
