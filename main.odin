@@ -1319,8 +1319,8 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 	card_text_height := card_title_height + card_subtitle_height
 	t1 := sdl.GetTicksNS()
 	fx := Button_Fx_Ctx {
-		anims      = &app.button_anims,
-		mouse_down = .LEFT in frame.buttons,
+		anims       = &app.button_anims,
+		press_point = .LEFT in frame.buttons ? app.press_point : nil,
 	}
 	// Fresh pages start at the top. Warm opens keep the scroll
 	// container alive across the switch, so without this the

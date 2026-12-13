@@ -268,10 +268,10 @@ Button_Fx :: struct {
 }
 
 Button_Fx_Ctx :: struct {
-	anims:      ^map[u32]Button_Fx,
-	mouse_down: bool,
-	animating:  bool, // a UI animation is running; main keeps frames coming
-	next_frame: u64, // a stepped animation wants a frame at this tick, or 0
+	anims:       ^map[u32]Button_Fx,
+	press_point: Maybe(sdl.FPoint), // active left press inside the window
+	animating:   bool, // a UI animation is running; main keeps frames coming
+	next_frame:  u64, // a stepped animation wants a frame at this tick, or 0
 }
 
 // The cursor this layout asks for. Widgets call hover() while declaring
@@ -302,7 +302,12 @@ button_fx :: proc(
 	if !enabled {return scale, false}
 	hovered = hover(element_id)
 	fx := ctx.anims[element_id.id]
-	if hovered && ctx.mouse_down {
+	pressed := false
+	if press, down := ctx.press_point.?; hovered && down {
+		data := clay.GetElementData(element_id)
+		pressed = data.found && point_in_box(press, data.boundingBox)
+	}
+	if pressed {
 		fx.held = true
 		scale = BUTTON_PRESS
 	} else {
