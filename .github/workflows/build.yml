@@ -172,7 +172,6 @@ jobs:
           if-no-files-found: error
 
   macos:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -203,13 +202,13 @@ jobs:
       - name: bundle
         run: sh packaging/macos/bundle.sh "build/spoti-macos-arm64-${GITHUB_SHA:0:12}.tar.zst"
       - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         with:
           path: build/spoti-macos-arm64-*.tar.zst
           archive: false
           if-no-files-found: error
 
   windows:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -249,17 +248,19 @@ jobs:
           for directory in build/deps/SDL3-3.4.20/lib/x64 build/deps/SDL3_image-3.4.10/lib/x64 build/deps/SDL3_image-3.4.10/lib/x64/optional; do
             cygpath -w "$PWD/$directory" >> "$GITHUB_PATH"
           done
-      - name: test native text, HTTP, audio, and image codecs
+      - name: check and test
         run: |
-          odin test ui -linker:msvc -define:ODIN_TEST_THREADS=1 -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
-          odin test spotify/http -linker:msvc
-          odin test spotify/soloist -linker:msvc
-          odin test spotify/artwork -linker:msvc -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
-          odin test . -linker:msvc -define:ODIN_TEST_NAMES=main.svg_icons_decode_to_white_tint_masks -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
+          just check
+          odin test ui -linker:msvc -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
+          odin test spotify/http -linker:msvc -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+          odin test spotify/soloist -linker:msvc -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+          odin test spotify/artwork -linker:msvc -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
+          odin test . -linker:msvc -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:ODIN_TEST_NAMES=main.svg_icons_decode_to_white_tint_masks -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
       - run: just release
       - name: archive
         run: sh packaging/windows/bundle.sh "build/spoti-windows-x64-${GITHUB_SHA:0:12}.tar.zst"
       - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         with:
           path: build/spoti-windows-x64-*.tar.zst
           archive: false
