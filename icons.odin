@@ -103,6 +103,18 @@ decode_app_icon :: proc() -> (image: artwork.Image, ok: bool) {
 }
 
 load_app_icon :: proc(state: ^ui.State) {
+	// Bundled macOS apps get their Dock icon from Assets.car/AppIcon.icns;
+	// SDL_SetWindowIcon would replace it with the flat PNG.
+	when ODIN_OS == .Darwin {
+		if path, bundled := ui.asset_path("Assets.car"); bundled {
+			delete(path)
+			return
+		}
+		if path, bundled := ui.asset_path("AppIcon.icns"); bundled {
+			delete(path)
+			return
+		}
+	}
 	image, decoded := decode_app_icon()
 	if !decoded {return}
 	defer artwork.free_image(&image)

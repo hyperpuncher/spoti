@@ -18,7 +18,9 @@ spoti requires Spotify Premium for local playback.
   and rolls back automatically if a new build crashes.
 
 refresh grants are stored in the operating system's credential store.
-on macOS, allow spoti to access its Keychain entries if the system asks.
+on macOS, if Keychain access is denied or unavailable, spoti falls back
+automatically to a user-only (`0600`) `credentials.json` file in its
+application state directory and keeps using it on later launches.
 background native reads reuse saved streaming approval and never start a
 browser approval window.
 

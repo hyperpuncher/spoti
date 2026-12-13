@@ -599,6 +599,9 @@ App :: struct {
 	remote_volume_pending: bool,
 	remote_volume_at:      u64, // next allowed send, in SDL ticks
 	seek_dragging:         bool,
+	seek_pending_ms:       int,
+	seek_pending_at_ms:    i64,
+	seek_pending_until_ms: i64,
 	duration_ms:           int,
 	displayed_ms:          int,
 	last:                  u64,

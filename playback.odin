@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:math"
 import "core:strings"
 import "core:sync"
+import "core:time"
 import library "spotify/library"
 import soloist "spotify/soloist"
 import sdl "vendor:sdl3"
@@ -321,6 +322,7 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 	changed := ver != app.soloist_version
 	prev_status := app.soloist_snap.status
 	prev_active := app.soloist_snap.state.active
+	prev_playing := app.soloist_snap.state.playing
 	prev_queue_gen := app.soloist_snap.queue_gen
 	prev_track := ""
 	if changed {
@@ -379,7 +381,16 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 	st := app.soloist_snap.state
 	if st.active {
 		if !app.seek_dragging {
-			app.displayed_ms = soloist.current_position_ms(st)
+			now_ms := time.to_unix_nanoseconds(time.now()) / 1_000_000
+			track_changed := changed && st.track.uri != prev_track
+			app.displayed_ms = app_resolve_displayed_ms(
+				app,
+				st,
+				changed,
+				track_changed,
+				prev_playing,
+				now_ms,
+			)
 		}
 		if !changed {return}
 		app.remote_control = false
@@ -416,10 +427,69 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 			frame.redraw = true
 		}
 	} else if changed && prev_active {
+		app.seek_pending_until_ms = 0
 		app.stage = .Idle
 		app_probe_remote(app)
 		frame.redraw = true
 	}
+}
+
+SEEK_PENDING_WINDOW_MS :: i64(1500)
+SEEK_CONFIRM_TOLERANCE_MS :: 2000
+
+// Hold the clicked seek position briefly so the progress bar does not snap
+// back to the pre-seek snapshot while Soloist processes the WebSocket seek.
+app_begin_optimistic_seek :: proc(app: ^App, position: int, now_ms: i64 = 0) {
+	if app.remote_control {
+		app.library_client.remote.progress = position
+		return
+	}
+	at_ms := now_ms > 0 ? now_ms : time.to_unix_nanoseconds(time.now()) / 1_000_000
+	app.displayed_ms = position
+	app.seek_pending_ms = position
+	app.seek_pending_at_ms = at_ms
+	app.seek_pending_until_ms = at_ms + SEEK_PENDING_WINDOW_MS
+	app.soloist_snap.state.position_ms = position
+	app.soloist_snap.state.timestamp_ms = at_ms
+}
+
+app_resolve_displayed_ms :: proc(
+	app: ^App,
+	st: soloist.Playback_State,
+	changed, track_changed, prev_playing: bool,
+	now_ms: i64,
+) -> int {
+	if app.seek_pending_until_ms == 0 {
+		return soloist.current_position_ms_at(st, now_ms)
+	}
+	if track_changed || now_ms >= app.seek_pending_until_ms {
+		app.seek_pending_until_ms = 0
+		return soloist.current_position_ms_at(st, now_ms)
+	}
+	if changed && prev_playing && !st.playing {
+		frozen := st
+		frozen.playing = true
+		frozen.position_ms = app.seek_pending_ms
+		frozen.timestamp_ms = app.seek_pending_at_ms
+		if frozen.speed <= 0 {frozen.speed = 1}
+		app.seek_pending_ms = soloist.current_position_ms_at(frozen, now_ms)
+		app.seek_pending_at_ms = now_ms
+	} else if changed && !prev_playing && st.playing {
+		app.seek_pending_at_ms = now_ms
+	}
+	optimistic := st
+	optimistic.position_ms = app.seek_pending_ms
+	optimistic.timestamp_ms = app.seek_pending_at_ms
+	if optimistic.playing && optimistic.speed <= 0 {optimistic.speed = 1}
+	expected := soloist.current_position_ms_at(optimistic, now_ms)
+	live := soloist.current_position_ms_at(st, now_ms)
+	if changed &&
+	   st.timestamp_ms >= app.seek_pending_at_ms - 50 &&
+	   abs(live - expected) <= SEEK_CONFIRM_TOLERANCE_MS {
+		app.seek_pending_until_ms = 0
+		return live
+	}
+	return expected
 }
 
 app_library_result :: proc(result: ^library.Result, user_data: rawptr) {
@@ -434,6 +504,7 @@ app_library_result :: proc(result: ^library.Result, user_data: rawptr) {
 			return
 		}
 		app.seek_dragging = false
+		app.seek_pending_until_ms = 0
 		app.remote_control = true
 		app_probe_remote(app)
 		_ = library.refresh_devices(&app.library_client)
@@ -576,6 +647,7 @@ app_select_play_item :: proc(app: ^App, index: int) -> bool {
 		replace_string(&app.footer_uri, item.uri)
 		app.duration_ms = item.duration_ms
 		app.displayed_ms = 0
+		app.seek_pending_until_ms = 0
 	}
 	return true
 }

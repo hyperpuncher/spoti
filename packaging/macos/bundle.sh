@@ -11,17 +11,29 @@ cp assets/icons/*.svg "$app/Resources/icons/"
 cp assets/icons/LICENSE "$app/Resources/icons/"
 cp assets/fonts/*.ttf assets/fonts/OFL.txt "$app/Resources/fonts/"
 cp assets/app/icon.png "$app/Resources/app/"
-# iconutil only runs on macOS and produces the ICNS format its UI expects.
-iconset=build/spoti.iconset
-rm -rf "$iconset"
-mkdir -p "$iconset"
-for size in 16 32 128 256 512; do
-	sips -z "$size" "$size" assets/app/icon.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
-	double=$((size * 2))
-	sips -z "$double" "$double" assets/app/icon.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$iconset" -o "$app/Resources/AppIcon.icns"
-rm -rf "$iconset"
+# Compile the macOS Icon Composer bundle into Assets.car and a squircle AppIcon.icns.
+if ! xcrun --find actool >/dev/null 2>&1; then
+	echo "error: Xcode actool is required to compile packaging/macos/AppIcon.icon" >&2
+	exit 1
+fi
+partial_plist=build/icon-info.plist
+actool_log=build/actool.log
+rm -f "$partial_plist" "$actool_log"
+if ! xcrun actool \
+	--compile "$app/Resources" \
+	--platform macosx \
+	--minimum-deployment-target 26.0 \
+	--target-device mac \
+	--app-icon AppIcon \
+	--output-partial-info-plist "$partial_plist" \
+	packaging/macos/AppIcon.icon >"$actool_log" 2>&1; then
+	cat "$actool_log" >&2
+	rm -f "$partial_plist" "$actool_log"
+	exit 1
+fi
+rm -f "$partial_plist" "$actool_log"
+test -s "$app/Resources/Assets.car"
+test -s "$app/Resources/AppIcon.icns"
 cp packaging/macos/Info.plist "$app/"
 case "${GITHUB_REF:-}" in
 refs/tags/v*)
