@@ -440,17 +440,17 @@ SEEK_CONFIRM_TOLERANCE_MS :: 2000
 // Hold the clicked seek position briefly so the progress bar does not snap
 // back to the pre-seek snapshot while Soloist processes the WebSocket seek.
 app_begin_optimistic_seek :: proc(app: ^App, position: int, now_ms: i64 = 0) {
+	if app.remote_control {
+		app.library_client.remote.progress = position
+		return
+	}
 	at_ms := now_ms > 0 ? now_ms : time.to_unix_nanoseconds(time.now()) / 1_000_000
 	app.displayed_ms = position
 	app.seek_pending_ms = position
 	app.seek_pending_at_ms = at_ms
 	app.seek_pending_until_ms = at_ms + SEEK_PENDING_WINDOW_MS
-	if app.remote_control {
-		app.library_client.remote.progress = position
-	} else {
-		app.soloist_snap.state.position_ms = position
-		app.soloist_snap.state.timestamp_ms = at_ms
-	}
+	app.soloist_snap.state.position_ms = position
+	app.soloist_snap.state.timestamp_ms = at_ms
 }
 
 app_resolve_displayed_ms :: proc(

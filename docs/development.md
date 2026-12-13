@@ -20,7 +20,8 @@ emoji, such as Noto Color Emoji on Linux. see
 | credential store | libsecret | system Keychain | system Credential Manager |
 | MPRIS | libsystemd | not used | not used |
 
-macOS also needs the Xcode command line tools.
+macOS also needs the Xcode command line tools; packaging the app bundle
+(`packaging/macos/bundle.sh`) requires full Xcode for `actool`.
 
 on Windows, install Git for Windows, Odin, `just`, and Visual Studio Build
 Tools with MSVC and the Windows SDK. the Visual Studio IDE is not needed.
@@ -163,8 +164,9 @@ UI icons are SVGs in `assets/icons`. optimize edits with `svgo --multipass`.
 ## app icon and Linux desktop entry
 
 [app icon source and generation](../assets/app/README.md) describes the
-shared SVG, PNG, and ICO assets. Windows embeds the ICO; macOS uses an
-ICNS in its app bundle. SDL sets the running icon on the main thread.
+shared SVG, PNG, and ICO assets. Windows embeds the ICO; macOS compiles
+`packaging/macos/AppIcon.icon` into `Assets.car` and `AppIcon.icns` in its app
+bundle. SDL sets the running icon on the main thread on Linux and Windows.
 Wayland compositors without the window-icon protocol use the desktop
 entry matched by SDL's `app.spoti` application ID.
 

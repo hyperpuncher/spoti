@@ -97,12 +97,12 @@ sync_soloist_queue_enriches_album_and_artist_links_from_detail :: proc(t: ^testi
 optimistic_seek_holds_position_until_soloist_confirms :: proc(t: ^testing.T) {
 	app: App
 	stale := soloist.Playback_State {
-		active       = true,
-		playing      = true,
-		position_ms  = 30_000,
+		active = true,
+		playing = true,
+		position_ms = 30_000,
 		timestamp_ms = 100_000,
-		speed        = 1,
-		track        = {uri = "spotify:track:t1", duration_ms = 200_000},
+		speed = 1,
+		track = {uri = "spotify:track:t1", duration_ms = 200_000},
 	}
 	app.soloist_snap = {
 		status = .Ready,

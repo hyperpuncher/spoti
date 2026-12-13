@@ -10,7 +10,7 @@
       "layers" : [
         {
           "glass" : true,
-          "image-name" : "waves.svg",
+          "image-name" : "waves.png",
           "name" : "waves",
           "position" : {
             "scale" : 1.08,

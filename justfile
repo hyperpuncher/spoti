@@ -52,7 +52,8 @@ check: _prepare
 test: _prepare
 	#!/usr/bin/env bash
 	set -u
-	packages=(. ui spotify/credential spotify/oauth spotify/session spotify/soloist spotify/library spotify/track spotify/artwork spotify/http diagnostic)
+	packages=(. ui spotify/oauth spotify/session spotify/soloist spotify/library spotify/track spotify/artwork spotify/http diagnostic)
+	if [ "$(uname -s)" = Darwin ]; then packages+=(spotify/credential); fi
 	name() { [ "$1" = . ] && echo main || echo "${1//\//_}"; }
 	pids=()
 	for package in "${packages[@]}"; do

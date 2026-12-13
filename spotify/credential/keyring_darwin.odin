@@ -10,7 +10,6 @@ import "core:strings"
 import "core:sync"
 import cf "core:sys/darwin/CoreFoundation"
 import security "core:sys/darwin/Security"
-import "core:sys/posix"
 
 // Startup authorizes playback and library work on separate workers. Without
 // this cache every worker read opens another Keychain permission dialog.
@@ -54,7 +53,7 @@ file_store_slot :: proc(store: ^File_Store, slot: Slot) -> ^string {
 	case .Soloist_Key:
 		return &store.soloist_key
 	}
-	return &store.playback
+	unreachable()
 }
 
 @(private)
@@ -75,11 +74,10 @@ credentials_file_path :: proc(allocator := context.allocator) -> (path: string, 
 
 @(private)
 credentials_dir_ensure :: proc(path: string) -> bool {
-	slash := strings.last_index_byte(path, '/')
-	if slash <= 0 {return false}
-	dir := path[:slash]
-	err := os.make_directory_all(dir)
-	return err == nil || err == .Exist
+	dir, _ := os.split_path(path)
+	if len(dir) == 0 {return false}
+	if os.make_directory_all(dir) == nil {return true}
+	return os.is_dir(dir)
 }
 
 @(private)
@@ -113,21 +111,26 @@ file_write_store :: proc(path: string, store: File_Store) -> bool {
 		if len(encoded) > 0 {crypto.zero_explicit(raw_data(encoded), len(encoded))}
 		delete(encoded)
 	}
-	tmp := fmt.aprintf("%s.%d.tmp", path, int(posix.getpid()))
+	tmp := fmt.aprintf("%s.%d.tmp", path, os.get_pid())
 	defer delete(tmp)
 	_ = os.remove(tmp)
-	if os.write_entire_file_from_bytes(tmp, encoded, {.Read_User, .Write_User}) != nil {
-		_ = os.remove(tmp)
-		return false
+	file, open_err := os.open(tmp, {.Write, .Create, .Excl}, {.Read_User, .Write_User})
+	if open_err != nil {return false}
+	written := false
+	defer if !written {_ = os.remove(tmp)}
+	remaining := encoded
+	for len(remaining) > 0 {
+		n, write_err := os.write(file, remaining)
+		if write_err != nil || n <= 0 {
+			_ = os.close(file)
+			return false
+		}
+		remaining = remaining[n:]
 	}
-	if os.chmod(tmp, {.Read_User, .Write_User}) != nil {
-		_ = os.remove(tmp)
-		return false
-	}
-	if os.rename(tmp, path) != nil {
-		_ = os.remove(tmp)
-		return false
-	}
+	if os.close(file) != nil {return false}
+	if os.chmod(tmp, {.Read_User, .Write_User}) != nil {return false}
+	if os.rename(tmp, path) != nil {return false}
+	written = true
 	return true
 }
 

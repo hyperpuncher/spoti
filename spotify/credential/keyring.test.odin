@@ -34,7 +34,8 @@ file_fallback_round_trip_and_permissions :: proc(t: ^testing.T) {
 	testing.expect_value(t, key, "soloist-api-key")
 
 	testing.expect(t, file_clear_at(path, .Library))
-	_, cleared := file_load_at(path, .Library)
+	cleared_val, cleared := file_load_at(path, .Library)
+	defer delete(cleared_val)
 	testing.expect(t, !cleared)
 	// Clearing one slot leaves the remaining slots intact and keeps the file
 	// on disk so the fallback preference persists across restarts.
@@ -52,7 +53,11 @@ file_fallback_recovers_from_corrupt_json :: proc(t: ^testing.T) {
 	defer _ = os.remove_all(dir)
 
 	path := fmt.tprintf("%s/%s", dir, CREDENTIALS_FILE)
-	_ = os.write_entire_file_from_bytes(path, transmute([]u8)string("{not-json"), {.Read_User, .Write_User})
+	_ = os.write_entire_file(
+		path,
+		transmute([]u8)string("{not-json"),
+		{.Read_User, .Write_User},
+	)
 
 	_, found := file_load_at(path, .Playback)
 	testing.expect(t, !found)
@@ -74,7 +79,7 @@ file_fallback_rejects_nul_bytes_and_clears_missing_file :: proc(t: ^testing.T) {
 	testing.expect(t, file_clear_at(path, .Playback))
 	testing.expect(t, os.exists(path))
 
-	_ = os.write_entire_file_from_bytes(
+	_ = os.write_entire_file(
 		path,
 		transmute([]u8)string(`{"library":"bad\u0000token"}`),
 		{.Read_User, .Write_User},

@@ -174,13 +174,13 @@ pointers_trial_and_gc_round_trip_on_disk :: proc(t: ^testing.T) {
 playback_changed_freezes_position_on_pause_and_reanchors_on_resume :: proc(t: ^testing.T) {
 	now_ms := time.to_unix_nanoseconds(time.now()) / 1_000_000
 	state := Playback_State {
-		logged_in    = true,
-		active       = true,
-		playing      = true,
-		position_ms  = 30_000,
+		logged_in = true,
+		active = true,
+		playing = true,
+		position_ms = 30_000,
 		timestamp_ms = now_ms - 5_000,
-		speed        = 1,
-		track        = {uri = strings.clone("spotify:track:t1"), duration_ms = 200_000},
+		speed = 1,
+		track = {uri = strings.clone("spotify:track:t1"), duration_ms = 200_000},
 	}
 	queue: [dynamic]Track_Info
 	defer free_playback_state(&state)
