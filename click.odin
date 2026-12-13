@@ -125,7 +125,9 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			begin_scrollbar_drag(&app.scrollbar_drag, "detail_rows", p.y)
 		} else if hit("sidebar_handle", p) {
 			app.resizing = true
-		} else if hit("setup_field", p) || hit("soloist_field", p) || hit("track_input", p) {
+		} else if hit("setup_field", p) ||
+		   hit("soloist_field", p) ||
+		   hit("track_input", p) && !hit("search_clear", p) {
 			app_input_click(app, frame)
 		} else {
 			consumed = arm_track_drag(app, p, visible.tracks)
