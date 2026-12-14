@@ -21,7 +21,7 @@ native_fallbacks_cover_scripts_and_join_color_emoji :: proc(t: ^testing.T) {
 	for sample in ([]struct {
 			size: f32,
 			role: Font_Role,
-		}{{14, .Regular}, {17.5, .Numeric}, {28, .Medium}, {84, .Bold}}) {
+		}{{14, .Regular}, {17.5, .Numeric}, {16, .Semibold}, {28, .Medium}, {84, .Bold}}) {
 		size, role := sample.size, sample.role
 		advance: f32
 		for digit in '0' ..= '9' {

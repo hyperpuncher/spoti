@@ -13,6 +13,7 @@ Font_Role :: enum {
 	Numeric,
 	Bold,
 	Medium,
+	Semibold,
 }
 GEIST_VAR :: "Geist[wght].ttf"
 
@@ -69,6 +70,8 @@ font_weight :: proc(font_id: u16) -> i32 {
 		return 800
 	case .Medium:
 		return 500
+	case .Semibold:
+		return 600
 	}
 	return 400
 }

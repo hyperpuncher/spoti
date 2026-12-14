@@ -106,7 +106,12 @@ track_skeleton :: proc(index: int, num_width, d: f32) {
 		) {
 			clay.Text(
 				fmt.tprintf("%d", index + 1),
-				{fontId = 1, fontSize = FONT_BODY, textColor = theme.muted, wrapMode = .None},
+				{
+					fontId = FONT_NUMERIC,
+					fontSize = FONT_BODY,
+					textColor = theme.muted,
+					wrapMode = .None,
+				},
 			)
 		}
 		if clay.UI()(
@@ -278,7 +283,7 @@ EXPLICIT_BADGE_SIZE :: 14
 EXPLICIT_BADGE_GAP :: 6
 
 explicit_badge :: proc(state: ^ui.State, d: f32) {
-	FONT_ID :: u16(ui.Font_Role.Bold)
+	FONT_ID :: FONT_BOLD
 	FONT_SIZE :: 10
 	size := EXPLICIT_BADGE_SIZE * d
 	label: clay.FloatingElementConfig
@@ -392,7 +397,12 @@ library_card :: proc(
 					ui_state,
 					entry.name,
 					max(0, text_width - badge_width),
-					{fontSize = FONT_BODY, textColor = theme.text, wrapMode = .None},
+					{
+						fontId = FONT_MEDIUM,
+						fontSize = FONT_BODY,
+						textColor = theme.text,
+						wrapMode = .None,
+					},
 				)
 				if entry.explicit {explicit_badge(ui_state, d)}
 			}
@@ -423,11 +433,11 @@ sort_button :: proc(
 	if clay.UI(clay.ID("sort_button"))(
 	{layout = {childGap = u16(6 * d), childAlignment = {y = .Center}}},
 	) {
-		icon_element(textures, "list-sort-descending", .Muted, 14 * d)
+		icon_element(textures, "list-sort-descending", .Muted, 15 * d)
 		if label {
 			clay.Text(
 				sort_name(app_state.sort[active]),
-				{fontSize = FONT_CAPTION, textColor = theme.muted},
+				{fontId = FONT_MEDIUM, fontSize = FONT_BODY, textColor = theme.muted},
 			)
 		}
 	}
@@ -627,7 +637,7 @@ ROW_COLUMN_BREAK :: 600
 
 // One track row's geometry, shared by rows, skeletons, the header labels
 // and the scroll strides so the columns never drift apart.
-ROW_HEIGHT :: 34
+ROW_HEIGHT :: 38
 ROW_PAD_LEFT :: 12
 ROW_PAD_RIGHT :: 92
 ROW_NUM_WIDTH :: 24
@@ -654,7 +664,9 @@ track_num_width :: proc(count: int, ui_state: ^ui.State, d: f32) -> f32 {
 	eights := "88888888"
 	return max(
 		min_width,
-		math.ceil(hero_text_width(ui_state, eights[:min(digits, len(eights))], FONT_BODY, 1)),
+		math.ceil(
+			hero_text_width(ui_state, eights[:min(digits, len(eights))], FONT_BODY, FONT_NUMERIC),
+		),
 	)
 }
 
@@ -677,7 +689,7 @@ track_list_row :: proc(
 	badge_width := row.explicit ? (EXPLICIT_BADGE_SIZE + EXPLICIT_BADGE_GAP) * d : 0
 	if !row_layout.columns {
 		title_box = min(
-			hero_text_width(ui_state, row.name, FONT_BODY, 3) + badge_width,
+			hero_text_width(ui_state, row.name, FONT_SUBHEAD, FONT_MEDIUM) + badge_width,
 			row_layout.title_max,
 		)
 	}
@@ -685,8 +697,8 @@ track_list_row :: proc(
 		ui_state,
 		row.name,
 		max(0, title_box - badge_width),
-		FONT_BODY,
-		3,
+		FONT_SUBHEAD,
+		FONT_MEDIUM,
 		context.temp_allocator,
 	)
 	// Boundary-fitted segments: whole artists that fit, then an
@@ -696,7 +708,7 @@ track_list_row :: proc(
 	count_width: f32
 	if row.play_count > 0 && row_layout.row_text >= 380 * d {
 		count = count_text(row.play_count)
-		count_width = max(100 * d, hero_text_width(ui_state, count, FONT_BODY, 1))
+		count_width = max(100 * d, hero_text_width(ui_state, count, FONT_BODY, FONT_NUMERIC))
 	}
 	extra := row_layout.album_width + row_layout.date_width + count_width
 	for width in ([3]f32{row_layout.album_width, row_layout.date_width, count_width}) {
@@ -733,7 +745,12 @@ track_list_row :: proc(
 			} else {
 				clay.Text(
 					fmt.tprintf("%d", index + 1),
-					{fontId = 1, fontSize = FONT_BODY, textColor = theme.muted, wrapMode = .None},
+					{
+						fontId = FONT_NUMERIC,
+						fontSize = FONT_BODY,
+						textColor = theme.muted,
+						wrapMode = .None,
+					},
 				)
 			}
 		}
@@ -752,8 +769,8 @@ track_list_row :: proc(
 			clay.Text(
 				title_text,
 				{
-					fontId = 3,
-					fontSize = FONT_BODY,
+					fontId = FONT_MEDIUM,
+					fontSize = FONT_SUBHEAD,
 					textColor = current ? theme.green : theme.text,
 					wrapMode = .None,
 				},
@@ -783,7 +800,7 @@ track_list_row :: proc(
 						row.album,
 						max(0, width - 24 * d),
 						FONT_BODY,
-						0,
+						FONT_REGULAR,
 						context.temp_allocator,
 					)
 					metadata_link(
@@ -799,7 +816,7 @@ track_list_row :: proc(
 						added_at_text(row.added_at),
 						width,
 						{
-							fontId = 1,
+							fontId = FONT_NUMERIC,
 							fontSize = FONT_BODY,
 							textColor = theme.muted,
 							wrapMode = .None,
@@ -819,7 +836,12 @@ track_list_row :: proc(
 			) {
 				clay.Text(
 					count,
-					{fontId = 1, fontSize = FONT_BODY, textColor = theme.muted, wrapMode = .None},
+					{
+						fontId = FONT_NUMERIC,
+						fontSize = FONT_BODY,
+						textColor = theme.muted,
+						wrapMode = .None,
+					},
 				)
 			}
 		}
@@ -841,7 +863,7 @@ track_list_row :: proc(
 		) {
 			clay.Text(
 				duration_text_alloc(row.duration_ms),
-				{fontId = 1, fontSize = FONT_BODY, textColor = theme.muted},
+				{fontId = FONT_NUMERIC, fontSize = FONT_BODY, textColor = theme.muted},
 			)
 		}
 	}
@@ -966,13 +988,22 @@ track_table :: proc(
 				},
 			},
 			) {
-				clay.Text("#", {fontSize = FONT_CAPTION, textColor = theme.muted})
+				clay.Text(
+					"#",
+					{fontId = FONT_MEDIUM, fontSize = FONT_CAPTION, textColor = theme.muted},
+				)
 			}
 			if clay.UI()({layout = {sizing = {width = clay.SizingFixed(row_layout.title_box)}}}) {
-				clay.Text("Title", {fontSize = FONT_CAPTION, textColor = theme.muted})
+				clay.Text(
+					"Title",
+					{fontId = FONT_MEDIUM, fontSize = FONT_CAPTION, textColor = theme.muted},
+				)
 			}
 			if clay.UI()({layout = {sizing = {width = clay.SizingGrow()}}}) {
-				clay.Text("Artist", {fontSize = FONT_CAPTION, textColor = theme.muted})
+				clay.Text(
+					"Artist",
+					{fontId = FONT_MEDIUM, fontSize = FONT_CAPTION, textColor = theme.muted},
+				)
 			}
 			for width, i in ([2]f32{row_layout.album_width, row_layout.date_width}) {
 				if width <= 0 {continue}
@@ -980,7 +1011,7 @@ track_table :: proc(
 				if clay.UI(clay.ID(id))({layout = {sizing = {width = clay.SizingFixed(width)}}}) {
 					clay.Text(
 						i == 0 ? "Album" : "Date added",
-						{fontSize = FONT_CAPTION, textColor = theme.muted},
+						{fontId = FONT_MEDIUM, fontSize = FONT_CAPTION, textColor = theme.muted},
 					)
 				}
 			}
@@ -993,7 +1024,10 @@ track_table :: proc(
 					},
 				},
 				) {
-					clay.Text("Plays", {fontSize = FONT_CAPTION, textColor = theme.muted})
+					clay.Text(
+						"Plays",
+						{fontId = FONT_MEDIUM, fontSize = FONT_CAPTION, textColor = theme.muted},
+					)
 				}
 			}
 			if clay.UI()(
@@ -1088,7 +1122,10 @@ artist_page :: proc(
 			},
 			) {
 				if clay.UI(clay.ID("popular_title"))({}) {
-					clay.Text("Popular", {fontSize = FONT_SECTION, textColor = theme.text})
+					clay.Text(
+						"Popular",
+						{fontId = FONT_SEMIBOLD, fontSize = FONT_SECTION, textColor = theme.text},
+					)
 				}
 				row_layout := track_row_boxes(available_width, len(detail.rows), ui_state, d)
 				popular_height := clay.GetElementData(clay.ID("popular_title")).boundingBox.height
@@ -1180,7 +1217,7 @@ release_section :: proc(
 	next_leading = leading
 	if len(group.items) == 0 && group.total == 0 && !group.has_more && group.error == 0 {return}
 	if clay.UI(clay.ID(title_id))({layout = {layoutDirection = .TopToBottom}}) {
-		clay.Text(title, {fontSize = FONT_SECTION, textColor = theme.text})
+		clay.Text(title, {fontId = FONT_SEMIBOLD, fontSize = FONT_SECTION, textColor = theme.text})
 		if group.error != 0 {
 			clay.Text(
 				page_error_text(group.error),
@@ -1376,7 +1413,7 @@ artist_links_row :: proc(
 	size: u16 = FONT_BODY,
 ) {
 	style := clay.TextElementConfig {
-		fontId    = emphasized ? u16(ui.Font_Role.Medium) : 0,
+		fontId    = emphasized ? FONT_MEDIUM : 0,
 		fontSize  = size,
 		textColor = emphasized ? theme.text : theme.muted,
 		wrapMode  = .None,
@@ -1560,7 +1597,10 @@ hero_banner :: proc(
 			},
 		},
 		) {
-			clay.Text(detail.label, {fontSize = FONT_CAPTION, textColor = theme.text})
+			clay.Text(
+				detail.label,
+				{fontId = FONT_SEMIBOLD, fontSize = FONT_BODY, textColor = theme.text},
+			)
 			clay.Text(title, title_style)
 			// Reserve one metadata line for every banner, including loading states.
 			if clay.UI()({layout = {sizing = {height = clay.SizingFixed(20 * d)}}}) {
@@ -1661,11 +1701,19 @@ detail_hero :: proc(
 					) {}
 					clay.Text(
 						"Live DJ session",
-						{fontSize = FONT_CAPTION, textColor = theme.text, wrapMode = .None},
+						{
+							fontId = FONT_SEMIBOLD,
+							fontSize = FONT_BODY,
+							textColor = theme.text,
+							wrapMode = .None,
+						},
 					)
 				}
 			} else {
-				clay.Text(detail.label, {fontSize = FONT_CAPTION, textColor = theme.text})
+				clay.Text(
+					detail.label,
+					{fontId = FONT_SEMIBOLD, fontSize = FONT_BODY, textColor = theme.text},
+				)
 			}
 			clay.Text(title, title_style)
 			metadata, summary := "", ""
@@ -1676,7 +1724,7 @@ detail_hero :: proc(
 			}
 			if len(detail.artist_links) > 0 {
 				tail := metadata == "" ? "" : fmt.tprintf("  •  %s", metadata)
-				tail_width := hero_text_width(ui_state, tail, FONT_BODY, 0)
+				tail_width := hero_text_width(ui_state, tail, FONT_BODY, FONT_REGULAR)
 				if clay.UI()(
 				{
 					layout = {
@@ -1979,7 +2027,7 @@ detail_page :: proc(
 			) {
 				clay.Text(
 					"Couldn't load playlist tracks",
-					{fontId = 2, fontSize = FONT_SECTION, textColor = theme.text},
+					{fontId = FONT_BOLD, fontSize = FONT_SECTION, textColor = theme.text},
 				)
 				message := "The request failed. Select the playlist again to retry."
 				if detail.rows_error == library.PLAYLIST_AUTH_REQUIRED {

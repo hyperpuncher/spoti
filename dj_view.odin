@@ -61,7 +61,7 @@ dj_hero_status :: proc(detail: ^library.Detail, view: View) -> string {
 // its non-wrapping label (per Clay docs: CLAY_SIZING_FIT shrinks down to min).
 @(private)
 dj_pill_width :: proc(ui_state: ^ui.State, label: string, d: f32) -> f32 {
-	text_w := hero_text_width(ui_state, label, FONT_BODY, 3)
+	text_w := hero_text_width(ui_state, label, FONT_BODY, FONT_MEDIUM)
 	if text_w <= 0 {return 0}
 	return math.ceil(text_w) + (12 + 14 + 14 + 7 + 2) * d
 }
@@ -91,7 +91,7 @@ dj_action_pill :: proc(id, icon, label: string, textures: ^Textures, ui_state: ^
 		icon_element(textures, icon, .White, 14 * d)
 		clay.Text(
 			label,
-			{fontId = 3, fontSize = FONT_BODY, textColor = theme.text, wrapMode = .None},
+			{fontId = FONT_MEDIUM, fontSize = FONT_BODY, textColor = theme.text, wrapMode = .None},
 		)
 	}
 }
@@ -108,7 +108,12 @@ dj_section_label :: proc(text: string, top_pad: f32, d: f32) {
 	) {
 		clay.Text(
 			text,
-			{fontId = 3, fontSize = FONT_BODY, textColor = theme.text, wrapMode = .None},
+			{
+				fontId = FONT_SEMIBOLD,
+				fontSize = FONT_BODY,
+				textColor = theme.text,
+				wrapMode = .None,
+			},
 		)
 	}
 }
@@ -169,7 +174,7 @@ dj_now_card :: proc(
 	time_label :=
 		view.total != "" && view.total != "0:00" ? fmt.tprintf("%s / %s", view.elapsed, view.total) : item.duration_ms > 0 ? duration_text_alloc(item.duration_ms) : ""
 	time_width :=
-		time_label != "" ? max(64 * d, hero_text_width(ui_state, time_label, FONT_CAPTION, 1) + 8 * d) : 0
+		time_label != "" ? max(64 * d, hero_text_width(ui_state, time_label, FONT_BODY, FONT_NUMERIC) + 8 * d) : 0
 	text_budget := max(80 * d, usable - 88 * d - time_width)
 	if clay.UI(id)(
 	{
@@ -205,7 +210,7 @@ dj_now_card :: proc(
 				clay.Text(
 					heading,
 					{
-						fontId = 3,
+						fontId = FONT_SEMIBOLD,
 						fontSize = FONT_SUBHEAD,
 						textColor = theme.green,
 						wrapMode = .None,
@@ -215,7 +220,7 @@ dj_now_card :: proc(
 					ui_state,
 					"Introducing the next set",
 					text_budget,
-					{fontSize = FONT_CAPTION, textColor = theme.muted, wrapMode = .None},
+					{fontSize = FONT_BODY, textColor = theme.muted, wrapMode = .None},
 				)
 			} else {
 				title_budget :=
@@ -225,7 +230,7 @@ dj_now_card :: proc(
 					item.name != "" ? item.name : "Track title unavailable",
 					title_budget,
 					FONT_SUBHEAD,
-					3,
+					FONT_SEMIBOLD,
 					context.temp_allocator,
 				)
 				if clay.UI()(
@@ -240,7 +245,7 @@ dj_now_card :: proc(
 					clay.Text(
 						title_text,
 						{
-							fontId = 3,
+							fontId = FONT_SEMIBOLD,
 							fontSize = FONT_SUBHEAD,
 							textColor = theme.green,
 							wrapMode = .None,
@@ -259,27 +264,27 @@ dj_now_card :: proc(
 							artist_budget,
 							"dj_now_artist",
 							0,
-							size = FONT_CAPTION,
+							size = FONT_BODY,
 						)
 					} else if item.artist != "" {
 						fitted_text(
 							ui_state,
 							item.artist,
 							artist_budget,
-							{fontSize = FONT_CAPTION, textColor = theme.muted, wrapMode = .None},
+							{fontSize = FONT_BODY, textColor = theme.muted, wrapMode = .None},
 						)
 					}
 					if item.album != "" {
 						clay.Text(
 							"  •  ",
-							{fontSize = FONT_CAPTION, textColor = theme.muted, wrapMode = .None},
+							{fontSize = FONT_BODY, textColor = theme.muted, wrapMode = .None},
 						)
 						album_name := hero_fit_text(
 							ui_state,
 							item.album,
 							max(0, text_budget * 0.42),
-							FONT_CAPTION,
-							0,
+							FONT_BODY,
+							FONT_REGULAR,
 							context.temp_allocator,
 						)
 						metadata_link(
@@ -287,7 +292,7 @@ dj_now_card :: proc(
 							0,
 							album_name,
 							item.album_uri != "",
-							{fontSize = FONT_CAPTION, textColor = theme.muted, wrapMode = .None},
+							{fontSize = FONT_BODY, textColor = theme.muted, wrapMode = .None},
 						)
 					}
 				}
@@ -305,8 +310,8 @@ dj_now_card :: proc(
 				clay.Text(
 					time_label,
 					{
-						fontId = 1,
-						fontSize = FONT_CAPTION,
+						fontId = FONT_NUMERIC,
+						fontSize = FONT_BODY,
 						textColor = theme.muted,
 						wrapMode = .None,
 					},
@@ -339,12 +344,12 @@ dj_track_row :: proc(
 		ui_state,
 		item.name != "" ? item.name : "Track title unavailable",
 		title_budget,
-		FONT_BODY,
-		3,
+		FONT_SUBHEAD,
+		FONT_MEDIUM,
 		context.temp_allocator,
 	)
 	artist_box :=
-		row_layout.columns ? max(0, row_layout.row_text - row_layout.title_box - row_layout.album_width - 12 * d) : max(0, row_layout.row_text - hero_text_width(ui_state, title_text, FONT_BODY, 3) - badge_budget - 16 * d)
+		row_layout.columns ? max(0, row_layout.row_text - row_layout.title_box - row_layout.album_width - 12 * d) : max(0, row_layout.row_text - hero_text_width(ui_state, title_text, FONT_SUBHEAD, FONT_MEDIUM) - badge_budget - 16 * d)
 
 	if clay.UI(id)(
 	{
@@ -370,8 +375,8 @@ dj_track_row :: proc(
 				clay.Text(
 					number_label,
 					{
-						fontId = 1,
-						fontSize = FONT_CAPTION,
+						fontId = FONT_NUMERIC,
+						fontSize = FONT_BODY,
 						textColor = theme.muted,
 						wrapMode = .None,
 					},
@@ -393,7 +398,12 @@ dj_track_row :: proc(
 		) {
 			clay.Text(
 				title_text,
-				{fontId = 3, fontSize = FONT_BODY, textColor = title_color, wrapMode = .None},
+				{
+					fontId = FONT_MEDIUM,
+					fontSize = FONT_SUBHEAD,
+					textColor = title_color,
+					wrapMode = .None,
+				},
 			)
 			if item.explicit {explicit_badge(ui_state, d)}
 		}
@@ -407,14 +417,14 @@ dj_track_row :: proc(
 					artist_box,
 					artist_id,
 					artist_link_id(u32(index), 0),
-					size = FONT_CAPTION,
+					size = FONT_BODY,
 				)
 			} else if item.artist != "" {
 				fitted_text(
 					ui_state,
 					item.artist,
 					artist_box,
-					{fontSize = FONT_CAPTION, textColor = theme.muted, wrapMode = .None},
+					{fontSize = FONT_BODY, textColor = theme.muted, wrapMode = .None},
 				)
 			}
 		}
@@ -431,8 +441,8 @@ dj_track_row :: proc(
 					ui_state,
 					item.album,
 					max(0, row_layout.album_width - 16 * d),
-					FONT_CAPTION,
-					0,
+					FONT_BODY,
+					FONT_REGULAR,
 					context.temp_allocator,
 				)
 				metadata_link(
@@ -440,7 +450,7 @@ dj_track_row :: proc(
 					u32(index),
 					album_name,
 					item.album_uri != "",
-					{fontSize = FONT_CAPTION, textColor = theme.muted, wrapMode = .None},
+					{fontSize = FONT_BODY, textColor = theme.muted, wrapMode = .None},
 				)
 			}
 		}
@@ -456,8 +466,8 @@ dj_track_row :: proc(
 				clay.Text(
 					duration_text_alloc(item.duration_ms),
 					{
-						fontId = 1,
-						fontSize = FONT_CAPTION,
+						fontId = FONT_NUMERIC,
+						fontSize = FONT_BODY,
 						textColor = theme.muted,
 						wrapMode = .None,
 					},
@@ -501,7 +511,7 @@ dj_session_page :: proc(
 				icon_element(textures, "radio", .Muted, 28 * d)
 				clay.Text(
 					view.dj_starting ? "Starting DJ…" : "Ready to play",
-					{fontId = 2, fontSize = FONT_SUBHEAD, textColor = theme.text},
+					{fontId = FONT_BOLD, fontSize = FONT_SUBHEAD, textColor = theme.text},
 				)
 				clay.Text(
 					view.dj_starting ? "Connecting to Spotify Soloist…" : "Press Play to start your DJ mix.",

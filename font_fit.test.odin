@@ -105,14 +105,15 @@ text_fitting_preserves_graphemes_and_available_player_space :: proc(t: ^testing.
 		testing.expect_value(t, play.x + play.width / 2, width / 2 + 50)
 		labels := 0
 		for command in commands.internalArray[:commands.length] {
-			if command.commandType != .Text || command.renderData.text.fontId != 0 {continue}
+			if command.commandType != .Text ||
+			   command.renderData.text.fontId == FONT_NUMERIC {continue}
 			text := command.renderData.text
 			value := string(text.stringContents.chars[:text.stringContents.length])
 			if width == 2000 {
 				testing.expect_value(
 					t,
 					value,
-					text.fontSize == FONT_BODY ? view.title : view.status,
+					text.fontSize == FONT_SUBHEAD ? view.title : view.status,
 				)
 			} else {
 				testing.expect(t, strings.has_suffix(value, "…"))
@@ -148,7 +149,7 @@ text_fitting_preserves_graphemes_and_available_player_space :: proc(t: ^testing.
 		testing.expect(
 			t,
 			track_num_width(count, &state, 1) >=
-			hero_text_width(&state, fmt.tprintf("%d", count), 15, 1),
+			hero_text_width(&state, fmt.tprintf("%d", count), FONT_BODY, FONT_NUMERIC),
 		)
 	}
 	testing.expect_value(t, errors, 0)

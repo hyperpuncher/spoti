@@ -5,7 +5,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#define ST_FONT_CACHE_MAX 16
+#define ST_FONT_CACHE_MAX 32
 
 typedef struct {
 	float size;

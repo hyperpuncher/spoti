@@ -39,6 +39,12 @@ FONT_SUBHEAD :: u16(16)
 FONT_SECTION :: u16(20)
 FONT_TITLE :: u16(26)
 
+FONT_REGULAR :: u16(ui.Font_Role.Regular)
+FONT_NUMERIC :: u16(ui.Font_Role.Numeric)
+FONT_BOLD :: u16(ui.Font_Role.Bold)
+FONT_MEDIUM :: u16(ui.Font_Role.Medium)
+FONT_SEMIBOLD :: u16(ui.Font_Role.Semibold)
+
 DARK_THEME :: Theme {
 	bg           = {18, 18, 18, 255},
 	sidebar      = {24, 24, 24, 255},
@@ -261,7 +267,14 @@ chip :: proc(
 		cornerRadius = clay.CornerRadiusAll(16 * d),
 	},
 	) {
-		clay.Text(label, {fontSize = FONT_BODY, textColor = active ? theme.bg : theme.text})
+		clay.Text(
+			label,
+			{
+				fontId = FONT_MEDIUM,
+				fontSize = FONT_BODY,
+				textColor = active ? theme.bg : theme.text,
+			},
+		)
 	}
 }
 
@@ -417,7 +430,7 @@ search_input :: proc(view: View, textures: ^Textures, width: clay.SizingAxis, d:
 							clay.Text(
 								key,
 								{
-									fontId = 1,
+									fontId = FONT_NUMERIC,
 									fontSize = FONT_CAPTION,
 									textColor = theme.muted,
 									wrapMode = .None,
@@ -640,7 +653,12 @@ player_bar :: proc(
 						ui_state,
 						view.title,
 						text_width,
-						{fontSize = FONT_BODY, textColor = theme.text, wrapMode = .None},
+						{
+							fontId = FONT_MEDIUM,
+							fontSize = FONT_SUBHEAD,
+							textColor = theme.text,
+							wrapMode = .None,
+						},
 					)
 				}
 				if clay.UI()({}) {
@@ -651,14 +669,14 @@ player_bar :: proc(
 							text_width,
 							"footer_artist",
 							0,
-							size = FONT_CAPTION,
+							size = FONT_BODY,
 						)
 					} else {
 						fitted_text(
 							ui_state,
 							view.status,
 							text_width,
-							{fontSize = FONT_CAPTION, textColor = theme.muted, wrapMode = .None},
+							{fontSize = FONT_BODY, textColor = theme.muted, wrapMode = .None},
 						)
 					}
 				}
@@ -736,7 +754,7 @@ player_bar :: proc(
 			) {
 				clay.Text(
 					view.elapsed,
-					{fontId = 1, fontSize = FONT_CAPTION, textColor = theme.muted},
+					{fontId = FONT_NUMERIC, fontSize = FONT_CAPTION, textColor = theme.muted},
 				)
 				if view.seek_enabled {_ = hover(clay.ID("seek_slider"))}
 				if clay.UI(clay.ID("seek_slider"))(
@@ -774,7 +792,7 @@ player_bar :: proc(
 				}
 				clay.Text(
 					view.total,
-					{fontId = 1, fontSize = FONT_CAPTION, textColor = theme.muted},
+					{fontId = FONT_NUMERIC, fontSize = FONT_CAPTION, textColor = theme.muted},
 				)
 			}
 		}
@@ -975,7 +993,7 @@ sign_in_screen :: proc(state: library.State, view: View, textures: ^Textures, d:
 				button_id, button_label = "library_retry", "Try Again"
 			}
 			app_logo_element(textures, APP_LOGO_SIZE * d)
-			clay.Text(title, {fontId = 2, fontSize = FONT_TITLE, textColor = theme.text})
+			clay.Text(title, {fontId = FONT_BOLD, fontSize = FONT_TITLE, textColor = theme.text})
 			clay.Text(line, {fontSize = FONT_BODY, textColor = theme.muted})
 			if len(button_id) > 0 {
 				sign_in_button(button_id, button_label, d)
@@ -1031,7 +1049,7 @@ setup_card_header :: proc(textures: ^Textures, title, subtitle: string, d: f32) 
 			},
 		},
 		) {
-			clay.Text(title, {fontId = 2, fontSize = FONT_SECTION, textColor = theme.text})
+			clay.Text(title, {fontId = FONT_BOLD, fontSize = FONT_SECTION, textColor = theme.text})
 			clay.Text(subtitle, {fontSize = FONT_BODY, textColor = theme.muted, wrapMode = .Words})
 		}
 	}
@@ -1053,7 +1071,7 @@ setup_link_button :: proc(id, label: string, textures: ^Textures, d: f32) {
 	) {
 		clay.Text(
 			label,
-			{fontId = 3, fontSize = FONT_BODY, textColor = theme.text, wrapMode = .None},
+			{fontId = FONT_MEDIUM, fontSize = FONT_BODY, textColor = theme.text, wrapMode = .None},
 		)
 		icon_element(textures, "external-link", hovered ? .White : .Muted, 14 * d)
 	}
@@ -1099,7 +1117,12 @@ setup_key_field :: proc(id, placeholder: string, view: View, d: f32) {
 		) {
 			clay.Text(
 				view.setup_error,
-				{fontId = 3, fontSize = FONT_CAPTION, textColor = theme.text, wrapMode = .Words},
+				{
+					fontId = FONT_MEDIUM,
+					fontSize = FONT_CAPTION,
+					textColor = theme.text,
+					wrapMode = .Words,
+				},
 			)
 		}
 	}
@@ -1133,14 +1156,20 @@ setup_step :: proc(
 		) {
 			if detail != "" {
 				if clay.UI()({layout = {layoutDirection = .TopToBottom, childGap = u16(3 * d)}}) {
-					clay.Text(title, {fontId = 3, fontSize = FONT_BODY, textColor = theme.text})
+					clay.Text(
+						title,
+						{fontId = FONT_MEDIUM, fontSize = FONT_BODY, textColor = theme.text},
+					)
 					clay.Text(
 						detail,
 						{fontSize = FONT_CAPTION, textColor = theme.muted, wrapMode = .Words},
 					)
 				}
 			} else {
-				clay.Text(title, {fontId = 3, fontSize = FONT_BODY, textColor = theme.text})
+				clay.Text(
+					title,
+					{fontId = FONT_MEDIUM, fontSize = FONT_BODY, textColor = theme.text},
+				)
 			}
 			switch kind {
 			case .Dashboard:
@@ -1164,7 +1193,7 @@ setup_step :: proc(
 					clay.Text(
 						oauth.WEB_REDIRECT_URI,
 						{
-							fontId = 1,
+							fontId = FONT_NUMERIC,
 							fontSize = FONT_CAPTION,
 							textColor = theme.text,
 							wrapMode = .None,
@@ -1256,7 +1285,7 @@ setup_step_badge :: proc(number: string, d: f32) {
 		clay.Text(
 			number,
 			{
-				fontId = 3,
+				fontId = FONT_MEDIUM,
 				fontSize = FONT_CAPTION,
 				textColor = theme.badge_text,
 				userData = &LABEL_INK_BOUNDS,
@@ -1382,7 +1411,7 @@ soloist_setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 					clay.Text(
 						"spoti",
 						{
-							fontId = 3,
+							fontId = FONT_MEDIUM,
 							fontSize = FONT_BODY,
 							textColor = theme.text,
 							wrapMode = .None,
@@ -1459,7 +1488,7 @@ soloist_setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 				) {
 					clay.Text(
 						"Audio quality",
-						{fontId = 3, fontSize = FONT_BODY, textColor = theme.text},
+						{fontId = FONT_MEDIUM, fontSize = FONT_BODY, textColor = theme.text},
 					)
 					if clay.UI()({layout = {sizing = {width = clay.SizingGrow()}}}) {}
 					panel_chip("Very High", 0, !view.soloist_lossless, d, "soloist_quality")
@@ -1513,7 +1542,10 @@ sign_in_button :: proc(id, label: string, d: f32, grow := false) {
 	},
 	) {
 		// Spotify green keeps dark text in both themes, like the hero play icon.
-		clay.Text(label, {fontSize = FONT_BODY, textColor = {18, 18, 18, 255}})
+		clay.Text(
+			label,
+			{fontId = FONT_SEMIBOLD, fontSize = FONT_BODY, textColor = {18, 18, 18, 255}},
+		)
 	}
 }
 

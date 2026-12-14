@@ -142,7 +142,10 @@ release_feed_page :: proc(
 			},
 		},
 		) {
-			clay.Text("What's New", {fontId = 2, fontSize = FONT_TITLE, textColor = theme.text})
+			clay.Text(
+				"What's New",
+				{fontId = FONT_BOLD, fontSize = FONT_TITLE, textColor = theme.text},
+			)
 			clay.Text(
 				"Music from artists you follow  •  Last seven days",
 				{fontSize = FONT_BODY, textColor = theme.muted},
@@ -243,7 +246,7 @@ release_feed_page :: proc(
 							entry.name,
 							text_width,
 							{
-								fontId = 2,
+								fontId = FONT_BOLD,
 								fontSize = FONT_SECTION,
 								textColor = theme.text,
 								wrapMode = .None,
