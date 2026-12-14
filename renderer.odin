@@ -340,6 +340,7 @@ cover_element :: proc(textures: ^Textures, url: string, size, radius: f32) {
 }
 
 icon_element :: proc(textures: ^Textures, name: string, tint: Icon_Tint, size: f32) {
+	if textures == nil {return}
 	key := icon_key(name)
 	if textures.by_key[key] == nil {return}
 	image_element(key, size, &textures.icon_colors[tint])

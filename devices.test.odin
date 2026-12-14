@@ -65,7 +65,9 @@ floating_picker_panels_keep_rows_bounded :: proc(t: ^testing.T) {
 			picker_open  = true,
 			picker_items = playlists,
 		}
-		picker.entries[0] = {.Add_To_Playlist, "Add to playlist"}
+		picker.entries[0] = {
+			action = .Add_To_Playlist,
+		}
 		for fraction in ([]f32{0, 0.5, 1}) {
 			for _ in 0 ..< 3 {
 				scroll := clay.GetScrollContainerData(clay.ID("playlist_picker"))
@@ -79,7 +81,7 @@ floating_picker_panels_keep_rows_bounded :: proc(t: ^testing.T) {
 						)
 				}
 				clay.BeginLayout()
-				context_menu(&picker, nil, 1280, 820, d)
+				context_menu(&picker, nil, nil, 1280, 820, d)
 				commands := clay.EndLayout(0)
 				testing.expect(t, commands.length < 150)
 			}

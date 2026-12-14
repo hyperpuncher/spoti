@@ -162,7 +162,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			for index in 0 ..< app.menu.count {
 				if !click_hit("menu_item", press, release, u32(index)) {continue}
 				switch app.menu.entries[index].action {
-				case .Pin:
+				case .Pin, .Unpin:
 					_ = state_toggle_pin(&app.app_state, app.menu.uri)
 					if app.menu.uri == detail_card_uri(app.library_client.detail) {
 						app.detail_pinned = state_is_pinned(&app.app_state, app.menu.uri)
@@ -173,7 +173,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 					copy_link(app, app.menu.uri)
 				case .Open_In_Spotify:
 					open_spotify_uri(app.menu.uri)
-				case .Save_Album:
+				case .Save_Album, .Remove_Album:
 					if release := release_feed_find(&app.library_client, app.menu.uri);
 					   release != nil {
 						_ = library.toggle_like(

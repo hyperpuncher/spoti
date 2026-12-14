@@ -28,6 +28,7 @@ Theme :: struct {
 	pill:         clay.Color, // secondary buttons inside theme.panel cards
 	badge_bg:     clay.Color,
 	badge_text:   clay.Color,
+	danger:       clay.Color,
 }
 
 // Shared 5-step UI type scale (plus adaptive HERO_TITLE_SIZES 30..96 and
@@ -55,6 +56,7 @@ DARK_THEME :: Theme {
 	pill         = {45, 45, 45, 255},
 	badge_bg     = {30, 215, 96, 42},
 	badge_text   = {30, 215, 96, 255},
+	danger       = {248, 113, 113, 255},
 }
 
 LIGHT_THEME :: Theme {
@@ -74,6 +76,7 @@ LIGHT_THEME :: Theme {
 	pill         = {255, 255, 255, 255},
 	badge_bg     = {22, 163, 74, 38},
 	badge_text   = {15, 118, 54, 255},
+	danger       = {205, 43, 49, 255},
 }
 
 apply_theme :: proc(dark: bool) {
@@ -1712,7 +1715,7 @@ layout :: proc(
 		scrollbar("library_grid", "library_scrollbar", d)
 		if detail_rows_shown {scrollbar("detail_rows", "detail_scrollbar", d)}
 		if queue_rows_shown {scrollbar("queue_rows", "queue_scrollbar", d)}
-		context_menu(view.menu, ui_state, viewport_width, viewport_height, d)
+		context_menu(view.menu, textures, ui_state, viewport_width, viewport_height, d)
 		device_panel(view, textures, d)
 		drag_ghost(view, d)
 		toast_banner(view, d)

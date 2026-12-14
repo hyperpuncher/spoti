@@ -746,10 +746,15 @@ right_click_keeps_track_row_highlighted :: proc(t: ^testing.T) {
 	click_pt := sdl.FPoint{row_box.x + 20, row_box.y + row_box.height / 2}
 	open_track_menu(&menu, click_pt, 1, client.detail.rows[1].uri)
 
-	// Two passes: first places the floating menu, second lets it capture hover.
+	// Two passes: first places the floating menu, second moves the pointer over it.
 	commands: clay.ClayArray(clay.RenderCommand)
-	for _ in 0 ..< 2 {
-		clay.SetPointerState({click_pt.x + 12, click_pt.y + 12}, false)
+	pointer := clay.Vector2{click_pt.x + 12, click_pt.y + 12}
+	for pass in 0 ..< 2 {
+		if pass == 1 {
+			menu_box := clay.GetElementData(clay.ID("context_menu")).boundingBox
+			pointer = {menu_box.x + 12, menu_box.y + 12}
+		}
+		clay.SetPointerState(pointer, false)
 		clay.UpdateScrollContainers(false, {}, 0)
 		commands, _ = layout(
 			view,
@@ -932,6 +937,36 @@ full_width_library_expands_and_eases_to_sidebar_on_selection :: proc(t: ^testing
 	)
 	run(&client, &app_state, &textures, &fx, shown, target)
 	testing.expect_value(t, errors, 0)
+}
+
+@(test)
+context_menu_metrics_match_layout_and_icons_exist :: proc(t: ^testing.T) {
+	errors := 0
+	density: f32 = 1
+	memory := layout_test_init(&density, &errors, {900, 600})
+	defer {clay.SetCurrentContext(nil); delete(memory)}
+
+	menu: Context_Menu
+	defer free_context_menu(&menu)
+
+	// Rendered menu dimensions match metrics used for screen-edge placement,
+	// both when a regular label is widest (track) and when the submenu row is widest (album).
+	open_track_menu(&menu, {100, 100}, 0, "spotify:track:1", removable = false, in_liked = true)
+	for pass in 0 ..< 2 {
+		if pass == 1 {open_link_menu(&menu, {100, 100}, "spotify:album:1")}
+		expected_w, expected_h := context_menu_metrics(&menu, nil, 1)
+		clay.BeginLayout()
+		context_menu(&menu, nil, nil, 900, 600, 1)
+		_ = clay.EndLayout(0)
+		testing.expect_value(t, errors, 0)
+		box := clay.GetElementData(clay.ID("context_menu")).boundingBox
+		testing.expect_value(t, box.width, expected_w)
+		testing.expect_value(t, box.height, expected_h)
+	}
+
+	for spec in MENU_SPECS {
+		testing.expect(t, slice.contains(ICON_NAMES, spec.icon), spec.icon)
+	}
 }
 
 fx_test_layout :: proc(fx: ^Button_Fx_Ctx, d: f32) {

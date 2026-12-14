@@ -12,11 +12,13 @@ MENU_ITEMS_MAX :: 7
 
 Menu_Item :: enum {
 	Pin,
+	Unpin,
 	Copy_Link,
 	Open_In_Spotify,
 	Play,
 	Add_To_Queue,
 	Save_Album,
+	Remove_Album,
 	Save_Track,
 	Remove_Saved_Track,
 	Song_Radio,
@@ -27,10 +29,44 @@ Menu_Item :: enum {
 	Change_Client_ID,
 }
 
-Menu_Entry :: struct {
-	action: Menu_Item,
-	label:  string,
+Menu_Spec :: struct {
+	label:       string,
+	icon:        string,
+	destructive: bool,
 }
+
+@(rodata)
+MENU_SPECS := [Menu_Item]Menu_Spec {
+	.Pin                  = {"Pin", "pin-filled", false},
+	.Unpin                = {"Unpin", "pin-off", false},
+	.Copy_Link            = {"Copy Link", "link", false},
+	.Open_In_Spotify      = {"Open in Spotify", "external-link", false},
+	.Play                 = {"Play", "play-filled", false},
+	.Add_To_Queue         = {"Add to Queue", "list-music", false},
+	.Save_Album           = {"Save to Library", "circle-plus", false},
+	.Remove_Album         = {"Remove from Library", "circle-minus", true},
+	.Save_Track           = {"Save to Liked Songs", "circle-plus", false},
+	.Remove_Saved_Track   = {"Remove from Liked Songs", "circle-minus", true},
+	.Song_Radio           = {"Go to Song Radio", "radio", false},
+	.Add_To_Playlist      = {"Add to Playlist", "list-plus", false},
+	.Remove_From_Playlist = {"Remove from Playlist", "circle-minus", true},
+	.Local_Playback       = {"Playback Settings", "speaker", false},
+	.Sign_Out             = {"Sign Out", "log-out", true},
+	.Change_Client_ID     = {"Change Client ID", "key-round", false},
+}
+
+Menu_Entry :: struct {
+	action:    Menu_Item,
+	separator: bool, // subtle hairline divider rendered above this entry
+}
+
+MENU_PAD :: 5
+MENU_ITEM_PAD_X :: 10
+MENU_ROW_HEIGHT :: 28
+MENU_ROW_GAP :: 1
+MENU_SEP_HEIGHT :: 7
+MENU_ICON_SIZE :: 14
+MENU_ICON_GAP :: 8
 
 Context_Menu :: struct {
 	open:         bool,
@@ -65,19 +101,31 @@ context_menu_metrics :: proc(
 ) {
 	if menu.count <= 0 {return}
 	widest: f32
-	for index in 0 ..< menu.count {
-		label := menu.entries[index].label
+	separators := 0
+	for entry, index in menu.entries[:menu.count] {
+		if index > 0 && entry.separator {separators += 1}
+		label := MENU_SPECS[entry.action].label
+		w := f32(len(label)) * 7 * d
 		if state != nil {
-			w, _ := ui.text_size(state, label, f32(FONT_BODY) * d)
-			if w > 0 {
-				widest = max(widest, w)
-				continue
+			if measured, _ := ui.text_size(state, label, f32(FONT_BODY) * d); measured > 0 {
+				w = measured
 			}
 		}
-		widest = max(widest, f32(len(label)) * 7 * d)
+		if entry.action == .Add_To_Playlist {
+			w += f32(2 * MENU_ICON_GAP + MENU_ICON_SIZE) * d
+		}
+		widest = max(widest, w)
 	}
-	width = widest + 32 * d
-	height = f32(12 + menu.count * 32 + max(0, menu.count - 1) * 2) * d
+	width = widest + f32(2 * (MENU_PAD + MENU_ITEM_PAD_X) + MENU_ICON_SIZE + MENU_ICON_GAP) * d
+	children := menu.count + separators
+	height =
+		f32(
+			2 * MENU_PAD +
+			menu.count * MENU_ROW_HEIGHT +
+			separators * MENU_SEP_HEIGHT +
+			max(0, children - 1) * MENU_ROW_GAP,
+		) *
+		d
 	return
 }
 
@@ -102,8 +150,8 @@ place_context_menu :: proc(
 
 // Row index of the add-to-playlist action, or -1 when the menu has none.
 menu_add_index :: proc(menu: ^Context_Menu) -> int {
-	for index in 0 ..< menu.count {
-		if menu.entries[index].action == .Add_To_Playlist {return index}
+	for entry, index in menu.entries[:menu.count] {
+		if entry.action == .Add_To_Playlist {return index}
 	}
 	return -1
 }
@@ -133,9 +181,9 @@ open_card_menu :: proc(menu: ^Context_Menu, point: sdl.FPoint, uri: string, pinn
 	set_menu(
 		menu,
 		[]Menu_Entry {
-			{.Pin, pinned ? "Unpin" : "Pin"},
-			{.Copy_Link, "Copy link"},
-			{.Open_In_Spotify, "Open in Spotify"},
+			{action = pinned ? .Unpin : .Pin},
+			{action = .Copy_Link, separator = true},
+			{action = .Open_In_Spotify},
 		},
 	)
 }
@@ -149,20 +197,16 @@ open_track_menu :: proc(
 	in_liked: bool = false,
 ) {
 	open_context_menu(menu, point, uri, track, clay.ID("track_row", u32(track)))
-	liked_entry :=
-		in_liked ? Menu_Entry{.Remove_Saved_Track, "Remove from Liked Songs"} : Menu_Entry{.Save_Track, "Save to Liked Songs"}
-	playlist_entry := Menu_Entry{.Add_To_Playlist, "Add to playlist"}
-	if removable {playlist_entry = {.Remove_From_Playlist, "Remove from playlist"}}
 	set_menu(
 		menu,
 		[]Menu_Entry {
-			{.Play, "Play"},
-			{.Add_To_Queue, "Add to queue"},
-			{.Song_Radio, "Go to song radio"},
-			liked_entry,
-			playlist_entry,
-			{.Copy_Link, "Copy link"},
-			{.Open_In_Spotify, "Open in Spotify"},
+			{action = .Play},
+			{action = .Add_To_Queue},
+			{action = .Song_Radio},
+			{action = in_liked ? .Remove_Saved_Track : .Save_Track, separator = true},
+			{action = removable ? .Remove_From_Playlist : .Add_To_Playlist},
+			{action = .Copy_Link, separator = true},
+			{action = .Open_In_Spotify},
 		},
 	)
 }
@@ -180,45 +224,40 @@ open_link_menu :: proc(
 		set_menu(
 			menu,
 			[]Menu_Entry {
-				{.Add_To_Queue, "Add to queue"},
-				{.Song_Radio, "Go to song radio"},
-				{.Save_Track, "Save to Liked Songs"},
-				{.Add_To_Playlist, "Add to playlist"},
-				{.Copy_Link, "Copy link"},
-				{.Open_In_Spotify, "Open in Spotify"},
+				{action = .Add_To_Queue},
+				{action = .Song_Radio},
+				{action = .Save_Track, separator = true},
+				{action = .Add_To_Playlist},
+				{action = .Copy_Link, separator = true},
+				{action = .Open_In_Spotify},
 			},
 		)
 	} else if strings.has_prefix(uri, "spotify:album:") {
 		set_menu(
 			menu,
 			[]Menu_Entry {
-				{.Add_To_Queue, "Add to queue"},
-				{.Add_To_Playlist, "Add to playlist"},
-				{.Copy_Link, "Copy link"},
-				{.Open_In_Spotify, "Open in Spotify"},
+				{action = .Add_To_Queue},
+				{action = .Add_To_Playlist, separator = true},
+				{action = .Copy_Link, separator = true},
+				{action = .Open_In_Spotify},
 			},
 		)
 	} else {
-		set_menu(
-			menu,
-			[]Menu_Entry{{.Copy_Link, "Copy link"}, {.Open_In_Spotify, "Open in Spotify"}},
-		)
+		set_menu(menu, []Menu_Entry{{action = .Copy_Link}, {action = .Open_In_Spotify}})
 	}
 }
 
 open_release_menu :: proc(menu: ^Context_Menu, point: sdl.FPoint, uri: string, saved: bool) {
 	open_context_menu(menu, point, uri)
-	save_entry := Menu_Entry{.Save_Album, "Save to library"}
-	if saved {save_entry.label = "Remove from library"}
 	set_menu(
 		menu,
 		[]Menu_Entry {
-			{.Play, "Play"},
-			{.Add_To_Queue, "Add to queue"},
-			save_entry,
-			{.Add_To_Playlist, "Add to playlist"},
-			{.Copy_Link, "Copy link"},
-			{.Open_In_Spotify, "Open in Spotify"},
+			{action = .Play},
+			{action = .Add_To_Queue},
+			{action = saved ? .Remove_Album : .Save_Album, separator = true},
+			{action = .Add_To_Playlist},
+			{action = .Copy_Link, separator = true},
+			{action = .Open_In_Spotify},
 		},
 	)
 }
@@ -232,15 +271,16 @@ open_account_menu :: proc(menu: ^Context_Menu, anchor: clay.BoundingBox, d: f32)
 	set_menu(
 		menu,
 		[]Menu_Entry {
-			{.Local_Playback, "Playback settings"},
-			{.Sign_Out, "Sign out"},
-			{.Change_Client_ID, "Change Client ID"},
+			{action = .Local_Playback},
+			{action = .Change_Client_ID},
+			{action = .Sign_Out, separator = true},
 		},
 	)
 }
 
 context_menu :: proc(
 	menu: ^Context_Menu,
+	textures: ^Textures,
 	state: ^ui.State,
 	viewport_width, viewport_height, d: f32,
 ) {
@@ -251,35 +291,99 @@ context_menu :: proc(
 		layout = {
 			layoutDirection = .TopToBottom,
 			sizing = {width = clay.SizingFit(), height = clay.SizingFit()},
-			padding = clay.PaddingAll(u16(6 * d)),
-			childGap = u16(2 * d),
+			padding = clay.PaddingAll(u16(MENU_PAD * d)),
+			childGap = u16(MENU_ROW_GAP * d),
 		},
 		floating = {offset = {x, y}, zIndex = 10, attachTo = .Root},
 		backgroundColor = theme.panel,
 		cornerRadius = clay.CornerRadiusAll(8 * d),
 	},
 	) {
-		for index in 0 ..< menu.count {
+		for entry, index in menu.entries[:menu.count] {
+			spec := MENU_SPECS[entry.action]
+			if index > 0 && entry.separator {
+				if clay.UI()(
+				{
+					layout = {
+						sizing = {
+							width = clay.SizingGrow(),
+							height = clay.SizingFixed(MENU_SEP_HEIGHT * d),
+						},
+						padding = {left = u16(8 * d), right = u16(8 * d)},
+						childAlignment = {y = .Center},
+					},
+				},
+				) {
+					if clay.UI()(
+					{
+						layout = {
+							sizing = {
+								width = clay.SizingGrow(),
+								height = clay.SizingFixed(max(1, d)),
+							},
+						},
+						backgroundColor = theme.hover,
+					},
+					) {}
+				}
+			}
 			hovered := hover(clay.ID("menu_item", u32(index)))
+			icon_tint :=
+				spec.destructive ? Icon_Tint.Danger : hovered ? Icon_Tint.White : Icon_Tint.Muted
 			if clay.UI(clay.ID("menu_item", u32(index)))(
 			{
 				layout = {
-					sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(32 * d)},
-					padding = {left = u16(10 * d), right = u16(10 * d)},
+					sizing = {
+						width = clay.SizingGrow(),
+						height = clay.SizingFixed(MENU_ROW_HEIGHT * d),
+					},
+					padding = {left = u16(MENU_ITEM_PAD_X * d), right = u16(MENU_ITEM_PAD_X * d)},
+					childGap = u16(MENU_ICON_GAP * d),
 					childAlignment = {y = .Center},
 				},
 				backgroundColor = hovered ? theme.hover : clay.Color{},
 				cornerRadius = clay.CornerRadiusAll(5 * d),
 			},
 			) {
+				menu_icon_slot(textures, spec.icon, icon_tint, d)
 				clay.Text(
-					menu.entries[index].label,
-					{fontSize = FONT_BODY, textColor = theme.text},
+					spec.label,
+					{
+						fontSize = FONT_BODY,
+						textColor = spec.destructive ? theme.danger : theme.text,
+						wrapMode = .None,
+					},
 				)
+				if entry.action == .Add_To_Playlist {
+					if clay.UI()({layout = {sizing = {width = clay.SizingGrow()}}}) {}
+					menu_icon_slot(
+						textures,
+						"chevron-right",
+						hovered || menu.picker_open ? .White : .Muted,
+						d,
+					)
+				}
 			}
 		}
 	}
 	if menu.picker_open {playlist_picker(menu, d, viewport_width, viewport_height)}
+}
+
+@(private)
+menu_icon_slot :: proc(textures: ^Textures, name: string, tint: Icon_Tint, d: f32) {
+	if clay.UI()(
+	{
+		layout = {
+			sizing = {
+				width = clay.SizingFixed(MENU_ICON_SIZE * d),
+				height = clay.SizingFixed(MENU_ICON_SIZE * d),
+			},
+			childAlignment = {x = .Center, y = .Center},
+		},
+	},
+	) {
+		icon_element(textures, name, tint, MENU_ICON_SIZE * d)
+	}
 }
 
 PICKER_WIDTH :: 260

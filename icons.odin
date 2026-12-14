@@ -17,6 +17,7 @@ Icon_Tint :: enum {
 	Dark,
 	Disabled,
 	Hover,
+	Danger,
 }
 
 ICON_SIZE :: 48 // Keep the existing resolution through 2x display scale.
@@ -56,6 +57,10 @@ ICON_NAMES :: []string {
 	"heart-filled",
 	"rotate-cw",
 	"dot",
+	"list-plus",
+	"circle-minus",
+	"key-round",
+	"log-out",
 }
 
 // Tint lives in the texture color mod, not the pixels, so a theme switch
@@ -78,6 +83,9 @@ icon_tint_color :: proc(tint: Icon_Tint, dark: bool) -> (r, g, b: u8) {
 		return 90, 90, 90
 	case .Hover:
 		color := dark ? DARK_THEME.footer_hover : LIGHT_THEME.footer_hover
+		return u8(color.r), u8(color.g), u8(color.b)
+	case .Danger:
+		color := dark ? DARK_THEME.danger : LIGHT_THEME.danger
 		return u8(color.r), u8(color.g), u8(color.b)
 	}
 	return 245, 245, 245
