@@ -30,6 +30,14 @@ Theme :: struct {
 	badge_text:   clay.Color,
 }
 
+// Shared 5-step UI type scale (plus adaptive HERO_TITLE_SIZES 30..96 and
+// the 10px Explicit micro-badge).
+FONT_CAPTION :: u16(12)
+FONT_BODY :: u16(14)
+FONT_SUBHEAD :: u16(16)
+FONT_SECTION :: u16(20)
+FONT_TITLE :: u16(26)
+
 DARK_THEME :: Theme {
 	bg           = {18, 18, 18, 255},
 	sidebar      = {24, 24, 24, 255},
@@ -250,7 +258,7 @@ chip :: proc(
 		cornerRadius = clay.CornerRadiusAll(16 * d),
 	},
 	) {
-		clay.Text(label, {fontSize = 14, textColor = active ? theme.bg : theme.text})
+		clay.Text(label, {fontSize = FONT_BODY, textColor = active ? theme.bg : theme.text})
 	}
 }
 
@@ -335,7 +343,7 @@ button_fx :: proc(
 
 input_text :: proc(view: View) {
 	if view.input_editor == nil {
-		clay.Text(view.input, {fontSize = 14, textColor = theme.muted, wrapMode = .None})
+		clay.Text(view.input, {fontSize = FONT_BODY, textColor = theme.muted, wrapMode = .None})
 		return
 	}
 	view.input_editor.placeholder = view.input
@@ -407,7 +415,7 @@ search_input :: proc(view: View, textures: ^Textures, width: clay.SizingAxis, d:
 								key,
 								{
 									fontId = 1,
-									fontSize = 11,
+									fontSize = FONT_CAPTION,
 									textColor = theme.muted,
 									wrapMode = .None,
 									userData = &LABEL_INK_BOUNDS,
@@ -629,7 +637,7 @@ player_bar :: proc(
 						ui_state,
 						view.title,
 						text_width,
-						{fontSize = 15, textColor = theme.text, wrapMode = .None},
+						{fontSize = FONT_BODY, textColor = theme.text, wrapMode = .None},
 					)
 				}
 				if clay.UI()({}) {
@@ -640,14 +648,14 @@ player_bar :: proc(
 							text_width,
 							"footer_artist",
 							0,
-							size = 12,
+							size = FONT_CAPTION,
 						)
 					} else {
 						fitted_text(
 							ui_state,
 							view.status,
 							text_width,
-							{fontSize = 12, textColor = theme.muted, wrapMode = .None},
+							{fontSize = FONT_CAPTION, textColor = theme.muted, wrapMode = .None},
 						)
 					}
 				}
@@ -723,7 +731,10 @@ player_bar :: proc(
 				},
 			},
 			) {
-				clay.Text(view.elapsed, {fontId = 1, fontSize = 12, textColor = theme.muted})
+				clay.Text(
+					view.elapsed,
+					{fontId = 1, fontSize = FONT_CAPTION, textColor = theme.muted},
+				)
 				if view.seek_enabled {_ = hover(clay.ID("seek_slider"))}
 				if clay.UI(clay.ID("seek_slider"))(
 				{
@@ -758,7 +769,10 @@ player_bar :: proc(
 						}
 					}
 				}
-				clay.Text(view.total, {fontId = 1, fontSize = 12, textColor = theme.muted})
+				clay.Text(
+					view.total,
+					{fontId = 1, fontSize = FONT_CAPTION, textColor = theme.muted},
+				)
 			}
 		}
 		if clay.UI()(
@@ -878,7 +892,10 @@ drag_ghost :: proc(view: View, d: f32) {
 		cornerRadius = clay.CornerRadiusAll(8 * d),
 	},
 	) {
-		clay.Text(view.drag_label, {fontSize = 14, textColor = theme.text, wrapMode = .None})
+		clay.Text(
+			view.drag_label,
+			{fontSize = FONT_BODY, textColor = theme.text, wrapMode = .None},
+		)
 	}
 }
 
@@ -904,7 +921,7 @@ toast_banner :: proc(view: View, d: f32) {
 		cornerRadius = clay.CornerRadiusAll(8 * d),
 	},
 	) {
-		clay.Text(view.toast, {fontSize = 14, textColor = theme.bg})
+		clay.Text(view.toast, {fontSize = FONT_BODY, textColor = theme.bg})
 	}
 }
 
@@ -944,19 +961,19 @@ sign_in_screen :: proc(state: library.State, view: View, textures: ^Textures, d:
 				button_id = "library_sign_in"
 				switch kind {
 				case .Library:
-					button_label = "Sign in with Spotify"
+					button_label = "Sign In with Spotify"
 				case .Playback:
 					line = "Approve one more step in your browser."
-					button_label = "Continue in browser"
+					button_label = "Continue in Browser"
 				}
 			} else if state == .Sign_In_Failed {
 				title = "Could not sign in"
 				line = "Browser approval did not complete."
-				button_id, button_label = "library_retry", "Try again"
+				button_id, button_label = "library_retry", "Try Again"
 			}
 			app_logo_element(textures, APP_LOGO_SIZE * d)
-			clay.Text(title, {fontId = 2, fontSize = 26, textColor = theme.text})
-			clay.Text(line, {fontSize = 14, textColor = theme.muted})
+			clay.Text(title, {fontId = 2, fontSize = FONT_TITLE, textColor = theme.text})
+			clay.Text(line, {fontSize = FONT_BODY, textColor = theme.muted})
 			if len(button_id) > 0 {
 				sign_in_button(button_id, button_label, d)
 				if view.auth_prompt != .Playback {
@@ -974,7 +991,7 @@ sign_in_screen :: proc(state: library.State, view: View, textures: ^Textures, d:
 					) {
 						clay.Text(
 							"Change Client ID",
-							{fontSize = 13, textColor = hovered ? theme.text : theme.muted},
+							{fontSize = FONT_BODY, textColor = hovered ? theme.text : theme.muted},
 						)
 					}
 				}
@@ -1011,8 +1028,8 @@ setup_card_header :: proc(textures: ^Textures, title, subtitle: string, d: f32) 
 			},
 		},
 		) {
-			clay.Text(title, {fontId = 2, fontSize = 22, textColor = theme.text})
-			clay.Text(subtitle, {fontSize = 13, textColor = theme.muted, wrapMode = .Words})
+			clay.Text(title, {fontId = 2, fontSize = FONT_SECTION, textColor = theme.text})
+			clay.Text(subtitle, {fontSize = FONT_BODY, textColor = theme.muted, wrapMode = .Words})
 		}
 	}
 }
@@ -1031,7 +1048,10 @@ setup_link_button :: proc(id, label: string, textures: ^Textures, d: f32) {
 		cornerRadius = clay.CornerRadiusAll(18 * d),
 	},
 	) {
-		clay.Text(label, {fontId = 3, fontSize = 13, textColor = theme.text, wrapMode = .None})
+		clay.Text(
+			label,
+			{fontId = 3, fontSize = FONT_BODY, textColor = theme.text, wrapMode = .None},
+		)
 		icon_element(textures, "external-link", hovered ? .White : .Muted, 14 * d)
 	}
 }
@@ -1052,7 +1072,10 @@ setup_key_field :: proc(id, placeholder: string, view: View, d: f32) {
 		if len(view.input) > 0 || view.input_active {
 			input_text(view)
 		} else {
-			clay.Text(placeholder, {fontSize = 14, textColor = theme.muted, wrapMode = .None})
+			clay.Text(
+				placeholder,
+				{fontSize = FONT_BODY, textColor = theme.muted, wrapMode = .None},
+			)
 		}
 	}
 	if len(view.setup_error) > 0 {
@@ -1073,7 +1096,7 @@ setup_key_field :: proc(id, placeholder: string, view: View, d: f32) {
 		) {
 			clay.Text(
 				view.setup_error,
-				{fontId = 3, fontSize = 13, textColor = theme.text, wrapMode = .Words},
+				{fontId = 3, fontSize = FONT_CAPTION, textColor = theme.text, wrapMode = .Words},
 			)
 		}
 	}
@@ -1107,11 +1130,14 @@ setup_step :: proc(
 		) {
 			if detail != "" {
 				if clay.UI()({layout = {layoutDirection = .TopToBottom, childGap = u16(3 * d)}}) {
-					clay.Text(title, {fontId = 3, fontSize = 14, textColor = theme.text})
-					clay.Text(detail, {fontSize = 13, textColor = theme.muted, wrapMode = .Words})
+					clay.Text(title, {fontId = 3, fontSize = FONT_BODY, textColor = theme.text})
+					clay.Text(
+						detail,
+						{fontSize = FONT_CAPTION, textColor = theme.muted, wrapMode = .Words},
+					)
 				}
 			} else {
-				clay.Text(title, {fontId = 3, fontSize = 14, textColor = theme.text})
+				clay.Text(title, {fontId = 3, fontSize = FONT_BODY, textColor = theme.text})
 			}
 			switch kind {
 			case .Dashboard:
@@ -1134,7 +1160,12 @@ setup_step :: proc(
 				) {
 					clay.Text(
 						oauth.WEB_REDIRECT_URI,
-						{fontId = 1, fontSize = 13, textColor = theme.text, wrapMode = .None},
+						{
+							fontId = 1,
+							fontSize = FONT_CAPTION,
+							textColor = theme.text,
+							wrapMode = .None,
+						},
 					)
 					if clay.UI()({layout = {sizing = {width = clay.SizingGrow()}}}) {}
 					icon_element(textures, "copy", hovered ? .White : .Muted, 16 * d)
@@ -1204,7 +1235,7 @@ setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 				d,
 			)
 		}
-		sign_in_button("setup_save", "Save and continue", d, grow = true)
+		sign_in_button("setup_save", "Save and Continue", d, grow = true)
 	}
 }
 
@@ -1223,7 +1254,7 @@ setup_step_badge :: proc(number: string, d: f32) {
 			number,
 			{
 				fontId = 3,
-				fontSize = 12,
+				fontSize = FONT_CAPTION,
 				textColor = theme.badge_text,
 				userData = &LABEL_INK_BOUNDS,
 			},
@@ -1244,7 +1275,7 @@ soloist_secondary_button :: proc(id, label: string, d: f32) {
 		cornerRadius = clay.CornerRadiusAll(17 * d),
 	},
 	) {
-		clay.Text(label, {fontSize = 13, textColor = hovered ? theme.text : theme.muted})
+		clay.Text(label, {fontSize = FONT_BODY, textColor = hovered ? theme.text : theme.muted})
 	}
 }
 
@@ -1260,7 +1291,7 @@ SOLOIST_COPY := [soloist.Status]struct {
 		"Downloading Spotify Soloist",
 		"Fetching the official Soloist runtime from Spotify.",
 	},
-	.Starting     = {"Starting Spotify Soloist", "Launching local playback engine..."},
+	.Starting     = {"Starting Spotify Soloist", "Launching local playback engine…"},
 	.Waiting_Pair = {
 		"Pair once in Spotify",
 		"Select this device in Connect from any Spotify app.",
@@ -1330,7 +1361,7 @@ soloist_setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 					)
 					setup_step(.Soloist_Key, "2", "Paste your API key", "", view, textures, d)
 				}
-				sign_in_button("soloist_save", "Download and start", d, grow = true)
+				sign_in_button("soloist_save", "Download and Start", d, grow = true)
 			case .Waiting_Pair:
 				if clay.UI()(
 				{
@@ -1347,12 +1378,17 @@ soloist_setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 					icon_element(textures, "speaker", .Green, 18 * d)
 					clay.Text(
 						"spoti",
-						{fontId = 3, fontSize = 14, textColor = theme.text, wrapMode = .None},
+						{
+							fontId = 3,
+							fontSize = FONT_BODY,
+							textColor = theme.text,
+							wrapMode = .None,
+						},
 					)
 					if clay.UI()({layout = {sizing = {width = clay.SizingGrow()}}}) {}
 					clay.Text(
-						"Waiting to connect...",
-						{fontSize = 12, textColor = theme.muted, wrapMode = .None},
+						"Waiting to connect…",
+						{fontSize = FONT_CAPTION, textColor = theme.muted, wrapMode = .None},
 					)
 				}
 			case .Downloading:
@@ -1393,7 +1429,7 @@ soloist_setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 							) {}
 						}
 					}
-					progress_text := "Connecting to Spotify CDN..."
+					progress_text := "Connecting to Spotify CDN…"
 					if view.soloist_total > 0 {
 						progress_text = fmt.tprintf(
 							"%.1f / %.1f MB",
@@ -1406,7 +1442,7 @@ soloist_setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 							f64(view.soloist_downloaded) / (1024 * 1024),
 						)
 					}
-					clay.Text(progress_text, {fontSize = 13, textColor = theme.muted})
+					clay.Text(progress_text, {fontSize = FONT_CAPTION, textColor = theme.muted})
 				}
 			case .Ready:
 				if clay.UI()(
@@ -1418,13 +1454,16 @@ soloist_setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 					},
 				},
 				) {
-					clay.Text("Audio quality", {fontId = 3, fontSize = 13, textColor = theme.text})
+					clay.Text(
+						"Audio quality",
+						{fontId = 3, fontSize = FONT_BODY, textColor = theme.text},
+					)
 					if clay.UI()({layout = {sizing = {width = clay.SizingGrow()}}}) {}
-					panel_chip("Very high", 0, !view.soloist_lossless, d, "soloist_quality")
+					panel_chip("Very High", 0, !view.soloist_lossless, d, "soloist_quality")
 					panel_chip("Lossless", 1, view.soloist_lossless, d, "soloist_quality")
 				}
 			case .Error:
-				sign_in_button("soloist_retry", "Try again", d, grow = true)
+				sign_in_button("soloist_retry", "Try Again", d, grow = true)
 			}
 
 			show_change := status == .Waiting_Pair || status == .Ready || status == .Error
@@ -1440,7 +1479,7 @@ soloist_setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 				},
 				) {
 					if show_change {
-						soloist_secondary_button("soloist_change_key", "Change API key", d)
+						soloist_secondary_button("soloist_change_key", "Change API Key", d)
 					}
 					if show_done {
 						soloist_secondary_button(
@@ -1471,7 +1510,7 @@ sign_in_button :: proc(id, label: string, d: f32, grow := false) {
 	},
 	) {
 		// Spotify green keeps dark text in both themes, like the hero play icon.
-		clay.Text(label, {fontSize = 14, textColor = {18, 18, 18, 255}})
+		clay.Text(label, {fontSize = FONT_BODY, textColor = {18, 18, 18, 255}})
 	}
 }
 

@@ -1330,8 +1330,8 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 	dt := f32(now - app.last) / 1e9
 	app.last = now
 	clay.UpdateScrollContainers(false, {}, dt)
-	_, card_title_height := ui.text_size(&app.state, "", 14 * frame.density)
-	_, card_subtitle_height := ui.text_size(&app.state, "", 12 * frame.density)
+	_, card_title_height := ui.text_size(&app.state, "", f32(FONT_BODY) * frame.density)
+	_, card_subtitle_height := ui.text_size(&app.state, "", f32(FONT_CAPTION) * frame.density)
 	card_text_height := card_title_height + card_subtitle_height
 	t1 := sdl.GetTicksNS()
 	fx := Button_Fx_Ctx {

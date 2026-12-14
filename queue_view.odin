@@ -55,7 +55,7 @@ queue_row :: proc(
 				text_width,
 				{
 					fontId = 3,
-					fontSize = 14,
+					fontSize = FONT_BODY,
 					textColor = current ? theme.green : item.commentary ? theme.muted : theme.text,
 					wrapMode = .None,
 				},
@@ -66,7 +66,7 @@ queue_row :: proc(
 					ui_state,
 					subtitle,
 					text_width,
-					{fontSize = 12, textColor = theme.muted, wrapMode = .None},
+					{fontSize = FONT_CAPTION, textColor = theme.muted, wrapMode = .None},
 				)
 			}
 		}
@@ -74,7 +74,7 @@ queue_row :: proc(
 		{layout = {sizing = {width = clay.SizingFixed(36 * d)}, childAlignment = {x = .Right}}},
 		) {
 			if item.duration_ms >
-			   0 {clay.Text(duration_text_alloc(item.duration_ms), {fontId = 1, fontSize = 12, textColor = theme.muted, wrapMode = .None})}
+			   0 {clay.Text(duration_text_alloc(item.duration_ms), {fontId = 1, fontSize = FONT_CAPTION, textColor = theme.muted, wrapMode = .None})}
 		}
 	}
 }
@@ -117,7 +117,7 @@ queue_panel :: proc(
 		) {
 			if clay.UI()(
 			{layout = {sizing = {width = clay.SizingGrow()}}},
-			) {clay.Text("Queue", {fontId = 2, fontSize = 20, textColor = theme.text})}
+			) {clay.Text("Queue", {fontId = 2, fontSize = FONT_SECTION, textColor = theme.text})}
 			icon_button("queue_close", "chevron-right", .Muted, textures, fx, d, icon_size = 18)
 		}
 		current := view.queue_index >= 0 && view.queue_index < len(view.queue_items)
@@ -125,7 +125,7 @@ queue_panel :: proc(
 		if current {
 			clay.Text(
 				view.playing && view.queue_items[view.queue_index].uri == view.current_uri ? "Now playing" : "Current track",
-				{fontId = 3, fontSize = 14, textColor = theme.text},
+				{fontId = 3, fontSize = FONT_BODY, textColor = theme.text},
 			)
 			queue_row(
 				view.queue_items[view.queue_index],
@@ -141,11 +141,11 @@ queue_panel :: proc(
 		if start == len(view.queue_items) {
 			clay.Text(
 				current ? "No upcoming tracks" : "Your queue is empty",
-				{fontSize = 14, textColor = theme.muted},
+				{fontSize = FONT_BODY, textColor = theme.muted},
 			)
 			return
 		}
-		clay.Text("Next up", {fontId = 3, fontSize = 14, textColor = theme.text})
+		clay.Text("Next up", {fontId = 3, fontSize = FONT_BODY, textColor = theme.text})
 		if clay.UI(clay.ID("queue_rows"))(
 		{
 			layout = {

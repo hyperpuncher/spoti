@@ -91,7 +91,7 @@ text_fitting_preserves_graphemes_and_available_player_space :: proc(t: ^testing.
 		anims = &anims,
 	}
 	view := View {
-		title   = "Rio's Interlude - feat. Rio Da Yung Og",
+		title   = "Rio's Interlude - feat. Rio Da Yung Og (Deluxe Edition)",
 		status  = "Joyce Wrice, Rio Da Yung Og, Another Artist, Someone Else",
 		elapsed = "0:16",
 		total   = "2:11",
@@ -109,7 +109,11 @@ text_fitting_preserves_graphemes_and_available_player_space :: proc(t: ^testing.
 			text := command.renderData.text
 			value := string(text.stringContents.chars[:text.stringContents.length])
 			if width == 2000 {
-				testing.expect_value(t, value, text.fontSize == 15 ? view.title : view.status)
+				testing.expect_value(
+					t,
+					value,
+					text.fontSize == FONT_BODY ? view.title : view.status,
+				)
 			} else {
 				testing.expect(t, strings.has_suffix(value, "…"))
 			}

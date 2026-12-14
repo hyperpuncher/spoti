@@ -142,10 +142,10 @@ release_feed_page :: proc(
 			},
 		},
 		) {
-			clay.Text("What's New", {fontId = 2, fontSize = 28, textColor = theme.text})
+			clay.Text("What's New", {fontId = 2, fontSize = FONT_TITLE, textColor = theme.text})
 			clay.Text(
 				"Music from artists you follow  •  Last seven days",
-				{fontSize = 14, textColor = theme.muted},
+				{fontSize = FONT_BODY, textColor = theme.muted},
 			)
 			if clay.UI()(
 			{
@@ -164,7 +164,7 @@ release_feed_page :: proc(
 			}
 			status := ""
 			if client.state == .Idle || client.state == .Authorizing {
-				status = "Waiting for Spotify..."
+				status = "Waiting for Spotify…"
 			} else if client.state == .Missing_Client_ID || client.state == .Sign_In_Failed {
 				status = "Library sign-in is required."
 			} else if feed.error == library.PLAYLIST_AUTH_REQUIRED {
@@ -174,7 +174,7 @@ release_feed_page :: proc(
 			} else if feed.error != 0 {
 				status = "Could not load the feed. Select the bell to retry."
 			} else if !feed.done {
-				status = "Loading recent music..."
+				status = "Loading recent music…"
 			} else if filtered_count == 0 {
 				switch filter {
 				case .All:
@@ -196,7 +196,7 @@ release_feed_page :: proc(
 				}
 				status = fmt.tprintf("%d %s", filtered_count, noun)
 			}
-			clay.Text(status, {fontSize = 13, textColor = theme.muted})
+			clay.Text(status, {fontSize = FONT_CAPTION, textColor = theme.muted})
 		}
 		if clay.UI(clay.ID("detail_rows"))(
 		{
@@ -242,7 +242,12 @@ release_feed_page :: proc(
 							ui_state,
 							entry.name,
 							text_width,
-							{fontId = 2, fontSize = 20, textColor = theme.text, wrapMode = .None},
+							{
+								fontId = 2,
+								fontSize = FONT_SECTION,
+								textColor = theme.text,
+								wrapMode = .None,
+							},
 						)
 						if clay.UI()({}) {
 							artist_links_row(
@@ -256,11 +261,14 @@ release_feed_page :: proc(
 						if clay.UI()(
 						{layout = {childGap = u16(6 * d), childAlignment = {y = .Center}}},
 						) {
-							clay.Text(release.kind, {fontSize = 13, textColor = theme.muted})
-							clay.Text("•", {fontSize = 13, textColor = theme.muted})
+							clay.Text(
+								release.kind,
+								{fontSize = FONT_CAPTION, textColor = theme.muted},
+							)
+							clay.Text("•", {fontSize = FONT_CAPTION, textColor = theme.muted})
 							clay.Text(
 								release_age_label(release.released_at, now),
-								{fontSize = 13, textColor = theme.muted},
+								{fontSize = FONT_CAPTION, textColor = theme.muted},
 							)
 						}
 						if clay.UI()(

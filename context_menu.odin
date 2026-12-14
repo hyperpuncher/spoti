@@ -68,7 +68,7 @@ context_menu_metrics :: proc(
 	for index in 0 ..< menu.count {
 		label := menu.entries[index].label
 		if state != nil {
-			w, _ := ui.text_size(state, label, 14 * d)
+			w, _ := ui.text_size(state, label, f32(FONT_BODY) * d)
 			if w > 0 {
 				widest = max(widest, w)
 				continue
@@ -272,7 +272,10 @@ context_menu :: proc(
 				cornerRadius = clay.CornerRadiusAll(5 * d),
 			},
 			) {
-				clay.Text(menu.entries[index].label, {fontSize = 14, textColor = theme.text})
+				clay.Text(
+					menu.entries[index].label,
+					{fontSize = FONT_BODY, textColor = theme.text},
+				)
 			}
 		}
 	}
@@ -330,7 +333,10 @@ playlist_picker :: proc(menu: ^Context_Menu, d, viewport_width, viewport_height:
 	},
 	) {
 		if rows == 0 {
-			clay.Text("No playlists you can edit", {fontSize = 13, textColor = theme.muted})
+			clay.Text(
+				"No playlists you can edit",
+				{fontSize = FONT_CAPTION, textColor = theme.muted},
+			)
 			return
 		}
 		if clay.UI(clay.ID("playlist_picker"))(
@@ -382,12 +388,16 @@ playlist_picker :: proc(menu: ^Context_Menu, d, viewport_width, viewport_height:
 					) {
 						clay.Text(
 							entry.name,
-							{fontSize = 14, textColor = theme.text, wrapMode = .None},
+							{fontSize = FONT_BODY, textColor = theme.text, wrapMode = .None},
 						)
 						if len(entry.subtitle) > 0 {
 							clay.Text(
 								entry.subtitle,
-								{fontSize = 12, textColor = theme.muted, wrapMode = .None},
+								{
+									fontSize = FONT_CAPTION,
+									textColor = theme.muted,
+									wrapMode = .None,
+								},
 							)
 						}
 					}
@@ -428,7 +438,7 @@ device_panel :: proc(view: View, textures: ^Textures, d: f32) {
 	) {
 		if len(rows) == 0 {
 			label :=
-				view.device_loading ? "Finding devices..." : view.device_error ? "Could not load devices" : "No devices found"
+				view.device_loading ? "Finding devices…" : view.device_error ? "Could not load devices" : "No devices found"
 			if clay.UI()(
 			{
 				layout = {
@@ -438,7 +448,7 @@ device_panel :: proc(view: View, textures: ^Textures, d: f32) {
 				},
 			},
 			) {
-				clay.Text(label, {fontSize = 13, textColor = theme.muted})
+				clay.Text(label, {fontSize = FONT_CAPTION, textColor = theme.muted})
 			}
 			return
 		}
@@ -485,12 +495,12 @@ device_panel :: proc(view: View, textures: ^Textures, d: f32) {
 					) {
 						clay.Text(
 							device.name,
-							{fontSize = 14, textColor = theme.text, wrapMode = .None},
+							{fontSize = FONT_BODY, textColor = theme.text, wrapMode = .None},
 						)
 						subtitle := device.restricted ? "restricted" : device.type
 						clay.Text(
 							subtitle,
-							{fontSize = 12, textColor = theme.muted, wrapMode = .None},
+							{fontSize = FONT_CAPTION, textColor = theme.muted, wrapMode = .None},
 						)
 					}
 				}
