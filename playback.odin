@@ -480,8 +480,7 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 		if next_stage != app.stage {frame.redraw = true}
 		app.stage = next_stage
 		if st.track.uri != "" {
-			title :=
-				st.track.commentary ? (st.track.name != "" ? fmt.tprintf("DJ  •  %s", st.track.name) : "DJ commentary") : st.track.name
+			title := st.track.commentary && st.track.name == "" ? "DJ commentary" : st.track.name
 			artist := st.track.commentary && st.track.artist == "" ? "DJ" : st.track.artist
 			if st.track.uri != app.selected || title != app.title {frame.redraw = true}
 			replace_string(&app.selected, st.track.uri)
