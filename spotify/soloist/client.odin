@@ -289,19 +289,10 @@ worker_main :: proc(raw: rawptr) {
 		delete(pending_cmds)
 	}
 
+	clear_bad := false
 	for !sync.atomic_load(&c.stop_flag) {
 		free_all(context.temp_allocator)
-		drain_commands(c, &pending_cmds)
-		for cmd in pending_cmds {
-			#partial switch cmd.kind {
-			case .Clear_Key:
-				_ = credential.clear(.Soloist_Key)
-			case .Set_Lossless:
-				sync.atomic_store(&c.lossless, cmd.flag)
-			}
-			delete(cmd.text)
-		}
-		clear(&pending_cmds)
+		if retry, _ := apply_idle_commands(c, &pending_cmds); retry {clear_bad = true}
 
 		key, found := load_api_key()
 		if !found || len(key) == 0 {
@@ -310,63 +301,136 @@ worker_main :: proc(raw: rawptr) {
 			continue
 		}
 
-		trial := load_trial(builds_dir)
-		build, have_build := select_or_download_build(c, builds_dir, &trial)
-		if !have_build {
+		lock, owns_daemon := try_acquire_lock(data_dir)
+		if !owns_daemon {
 			delete(key)
-			free_trial(&trial)
-			if sync.atomic_load(&c.stop_flag) {return}
-			set_status(c, .Error, "Could not download Soloist from Spotify")
-			http.waiter_wait(&c.waiter, nil, 2000)
+			if saved, ok := load_pointer(builds_dir, "current.json"); ok {
+				set_build_version(c, saved.version)
+				free_build(&saved)
+			}
+			set_status(c, .Starting)
+			log.info("soloist another spoti owns daemon; attaching as client")
+			run_session(c, nil, builds_dir, data_dir, nil, nil, &pending_cmds)
 			continue
 		}
 
-		{
-			sync.guard(&c.mutex)
-			delete(c.build_version)
-			c.build_version = strings.clone(build.version)
-			sync.atomic_add(&c.version, 1)
-		}
-		set_status(c, .Starting)
-
-		cleanup_stale_pid(data_dir)
-		apply_quality_prefs(data_dir, sync.atomic_load(&c.lossless))
-		_ = os.remove(fmt.tprintf("%s/ws.port", data_dir))
-		_ = os.remove(fmt.tprintf("%s/ws.addr", data_dir))
-
-		vol_str := fmt.tprintf("%d", clamp(sync.atomic_load(&c.initial_volume), 0, 100))
-		exe := build_exe_path(builds_dir, build, context.temp_allocator)
-		args := []string {
-			"--device-name",
-			c.device_name,
-			"--api-key",
-			key,
-			"--ws",
-			"127.0.0.1:0",
-			"--initial-volume",
-			vol_str,
-			"--cache-size",
-			"512",
-			"--data-dir",
+		err_msg := run_owned_iteration(
+			c,
+			builds_dir,
 			data_dir,
-			"--cache-dir",
 			cache_dir,
-		}
-		child, started := start_process(exe, args)
+			key,
+			&lock,
+			&pending_cmds,
+			clear_bad,
+		)
 		delete(key)
-		if !started {
-			free_build(&build)
-			free_trial(&trial)
-			set_status(c, .Error, "Could not start Soloist")
-			http.waiter_wait(&c.waiter, nil, 2000)
-			continue
+		clear_bad = false
+		if err_msg != "" && !sync.atomic_load(&c.stop_flag) {
+			set_status(c, .Error, err_msg)
+			clear_bad = wait_for_retry(c, &pending_cmds)
 		}
-
-		run_session(c, &child, builds_dir, data_dir, &build, &trial, &pending_cmds)
-		stop_process(&child)
-		free_build(&build)
-		free_trial(&trial)
 	}
+}
+
+@(private)
+run_owned_iteration :: proc(
+	c: ^Client,
+	builds_dir, data_dir, cache_dir, key: string,
+	lock: ^Daemon_Lock,
+	pending_cmds: ^[dynamic]Command,
+	clear_bad: bool,
+) -> (
+	err_msg: string,
+) {
+	defer release_lock(lock)
+	trial := load_trial(builds_dir)
+	defer free_trial(&trial)
+	if clear_bad && trial_clear_bad(&trial) {save_trial(builds_dir, trial)}
+
+	build, have_build := select_or_download_build(c, builds_dir, &trial)
+	if !have_build {return "Could not download Soloist from Spotify"}
+	defer free_build(&build)
+
+	set_build_version(c, build.version)
+	set_status(c, .Starting)
+
+	cleanup_stale_pid(data_dir)
+	apply_quality_prefs(data_dir, sync.atomic_load(&c.lossless))
+	_ = os.remove(fmt.tprintf("%s/ws.port", data_dir))
+	_ = os.remove(fmt.tprintf("%s/ws.addr", data_dir))
+
+	vol_str := fmt.tprintf("%d", clamp(sync.atomic_load(&c.initial_volume), 0, 100))
+	exe := build_exe_path(builds_dir, build, context.temp_allocator)
+	args := []string {
+		"--device-name",
+		c.device_name,
+		"--api-key",
+		key,
+		"--ws",
+		"127.0.0.1:0",
+		"--initial-volume",
+		vol_str,
+		"--cache-size",
+		"512",
+		"--data-dir",
+		data_dir,
+		"--cache-dir",
+		cache_dir,
+	}
+	child, started := start_process(exe, args)
+	if !started {return "Could not start Soloist"}
+	defer stop_process(&child)
+
+	run_session(c, &child, builds_dir, data_dir, &build, &trial, pending_cmds)
+	return ""
+}
+
+@(private)
+set_build_version :: proc(c: ^Client, version: string) {
+	sync.guard(&c.mutex)
+	if c.build_version == version {return}
+	delete(c.build_version)
+	c.build_version = strings.clone(version)
+	sync.atomic_add(&c.version, 1)
+}
+
+@(private)
+apply_idle_commands :: proc(
+	c: ^Client,
+	pending_cmds: ^[dynamic]Command,
+) -> (
+	clear_bad, wake: bool,
+) {
+	drain_commands(c, pending_cmds)
+	for cmd in pending_cmds^ {
+		#partial switch cmd.kind {
+		case .Retry:
+			clear_bad = true
+			wake = true
+		case .Clear_Key:
+			_ = credential.clear(.Soloist_Key)
+			wake = true
+		case .Set_Lossless:
+			sync.atomic_store(&c.lossless, cmd.flag)
+		}
+		delete(cmd.text)
+	}
+	clear(pending_cmds)
+	return
+}
+
+// Stay on .Error until the user clicks Try Again, clears the key, or quits,
+// instead of looping CDN downloads every few seconds.
+@(private)
+wait_for_retry :: proc(c: ^Client, pending_cmds: ^[dynamic]Command) -> (clear_bad: bool) {
+	for !sync.atomic_load(&c.stop_flag) {
+		retry, wake := apply_idle_commands(c, pending_cmds)
+		if retry {clear_bad = true}
+		if wake {return}
+		http.waiter_wait(&c.waiter, nil, 60_000)
+	}
+	return
 }
 
 @(private)
@@ -382,10 +446,16 @@ run_session :: proc(
 	port: u16
 	ready := false
 	deadline := time.tick_add(time.tick_now(), 20 * time.Second)
+	owns_child := child != nil
 	for !sync.atomic_load(&c.stop_flag) {
-		exited, exit_code := poll_process(child)
-		if exited {
-			handle_early_exit(builds_dir, build^, trial, exit_code)
+		if owns_child {
+			exited, exit_code := poll_process(child)
+			if exited {
+				handle_early_exit(builds_dir, build^, trial, exit_code)
+				return
+			}
+		} else if probe, acquired := try_acquire_lock(data_dir); acquired {
+			release_lock(&probe)
 			return
 		}
 		if p, ok := read_ws_port(data_dir); ok {
@@ -404,6 +474,7 @@ run_session :: proc(
 	ws, ws_ok := http.ws_open(fmt.tprintf("ws://127.0.0.1:%d", port), &c.stop_flag)
 	if !ws_ok {
 		log.warn("soloist local WebSocket connect failed")
+		if !owns_child {http.waiter_wait(&c.waiter, nil, 250)}
 		return
 	}
 	defer http.ws_close(&ws)
@@ -411,9 +482,9 @@ run_session :: proc(
 	log.infof("soloist connected ws port=%d", port)
 	_ = send_simple(&ws, "get_auth_state", &c.stop_flag)
 
-	proved := !trial_on_trial(trial^, build.digest)
+	proved := !owns_child || !trial_on_trial(trial^, build.digest)
 	last_update_check := time.now()
-	staged_update := os.exists(fmt.tprintf("%s/pending.json", builds_dir))
+	staged_update := owns_child && os.exists(fmt.tprintf("%s/pending.json", builds_dir))
 	is_active := false
 	// Soloist emits auth_state(logged_in=false) for ~200ms while restoring a
 	// stored session from settings/Users. Keep .Starting during that grace window
@@ -424,38 +495,40 @@ run_session :: proc(
 
 	for !sync.atomic_load(&c.stop_flag) {
 		free_all(context.temp_allocator)
-		exited, exit_code := poll_process(child)
-		if exited {
-			if !proved {handle_early_exit(builds_dir, build^, trial, exit_code)}
-			return
-		}
+		if owns_child {
+			exited, exit_code := poll_process(child)
+			if exited {
+				if !proved {handle_early_exit(builds_dir, build^, trial, exit_code)}
+				return
+			}
 
-		if !proved && time.since(started_at) >= TRIAL_DURATION {
-			if trial_proved(trial, build^) {save_trial(builds_dir, trial^)}
-			proved = true
-		}
+			if !proved && time.since(started_at) >= TRIAL_DURATION {
+				if trial_proved(trial, build^) {save_trial(builds_dir, trial^)}
+				proved = true
+			}
 
-		// Seamless background 90-day renewal: download silently into pending.json
-		// without interrupting playback, and swap only while inactive.
-		if !staged_update && time.since(last_update_check) >= time.Hour {
-			last_update_check = time.now()
-			at := now_unix()
-			if build_due(build^, at, trial_waiting(trial^, build^)) {
-				build.checked = at
-				_ = save_pointer(builds_dir, "current.json", build^)
-				if fresh, ok := download_build(builds_dir, &c.stop_flag); ok {
-					if fresh.digest != build.digest && !trial_is_bad(trial^, fresh.digest) {
-						_ = save_pointer(builds_dir, "pending.json", fresh)
-						staged_update = true
-						log.infof("soloist staged background update version=%s", fresh.version)
+			// Seamless background 90-day renewal: download silently into pending.json
+			// without interrupting playback, and swap only while inactive.
+			if !staged_update && time.since(last_update_check) >= time.Hour {
+				last_update_check = time.now()
+				at := now_unix()
+				if build_due(build^, at, trial_waiting(trial^, build^)) {
+					build.checked = at
+					_ = save_pointer(builds_dir, "current.json", build^)
+					if fresh, ok := download_build(builds_dir, &c.stop_flag); ok {
+						if fresh.digest != build.digest && !trial_is_bad(trial^, fresh.digest) {
+							_ = save_pointer(builds_dir, "pending.json", fresh)
+							staged_update = true
+							log.infof("soloist staged background update version=%s", fresh.version)
+						}
+						free_build(&fresh)
 					}
-					free_build(&fresh)
 				}
 			}
-		}
-		if staged_update && !is_active {
-			log.info("soloist applying staged update while idle")
-			return
+			if staged_update && !is_active {
+				log.info("soloist applying staged update while idle")
+				return
+			}
 		}
 		if !logged_in && pair_grace != {} && time.tick_diff(time.tick_now(), pair_grace) <= 0 {
 			pair_grace = {}
@@ -652,6 +725,7 @@ send_get_queue :: proc(ws: ^http.WebSocket, cancel: ^bool) -> bool {
 @(private)
 handle_early_exit :: proc(builds_dir: string, build: Build, trial: ^Trial, exit_code: int) {
 	log.warnf("soloist exited early code=%d version=%s", exit_code, build.version)
+	if exit_code == 0 {return}
 	if exit_code == 10 {
 		_ = os.remove(fmt.tprintf("%s/current.json", builds_dir))
 		return

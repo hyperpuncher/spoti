@@ -53,11 +53,7 @@ free_build :: proc(build: ^Build) {
 
 free_trial :: proc(trial: ^Trial) {
 	delete(trial.proven)
-	delete(trial.crashed)
-	for b in trial.bad {
-		delete(b.digest)
-		delete(b.version)
-	}
+	_ = trial_clear_bad(trial)
 	delete(trial.bad)
 	trial^ = {}
 }
@@ -188,6 +184,19 @@ trial_crashed :: proc(trial: ^Trial, build: Build) -> bool {
 			ordered_remove(&trial.bad, 0)
 		}
 	}
+	return true
+}
+
+trial_clear_bad :: proc(trial: ^Trial) -> bool {
+	if len(trial.bad) == 0 && trial.crashes == 0 && len(trial.crashed) == 0 {return false}
+	delete(trial.crashed)
+	trial.crashed = ""
+	trial.crashes = 0
+	for b in trial.bad {
+		delete(b.digest)
+		delete(b.version)
+	}
+	clear(&trial.bad)
 	return true
 }
 

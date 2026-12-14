@@ -14,3 +14,7 @@ start_parent_watcher :: proc(child_pid: posix.pid_t) -> (fd: posix.FD, watcher: 
 	_ = child_pid
 	return -1, 0
 }
+
+try_lock_fd :: proc(fd: posix.FD) -> bool {
+	return linux.flock(linux.Fd(fd), {.EX, .NB}) == .NONE
+}

@@ -1,6 +1,7 @@
 package soloist
 
 import "core:fmt"
+import "core:log"
 import "core:os"
 import "core:strings"
 import "core:testing"
@@ -207,4 +208,46 @@ playback_changed_freezes_position_on_pause_and_reanchors_on_resume :: proc(t: ^t
 	testing.expect(t, ok && kind == .Playback_Changed && state.playing)
 	resumed_pos := current_position_ms(state)
 	testing.expect(t, resumed_pos >= paused_pos && resumed_pos <= paused_pos + 500)
+}
+
+@(test)
+daemon_lock_is_exclusive_and_clean_exit_does_not_mark_build_bad :: proc(t: ^testing.T) {
+	dir, err := os.make_directory_temp("", "spoti-soloist-lock-*", context.temp_allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer _ = os.remove_all(dir)
+
+	lock1, ok1 := try_acquire_lock(dir)
+	testing.expect(t, ok1)
+	defer release_lock(&lock1)
+
+	lock2, ok2 := try_acquire_lock(dir)
+	testing.expect(t, !ok2)
+	release_lock(&lock2)
+
+	release_lock(&lock1)
+	lock3, ok3 := try_acquire_lock(dir)
+	testing.expect(t, ok3)
+	release_lock(&lock3)
+
+	b := Build {
+		version = "2.0.0.26",
+		built   = 1_800_000_000,
+		digest  = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+	}
+	trial: Trial
+	defer free_trial(&trial)
+	prev_logger := context.logger
+	context.logger = log.nil_logger()
+	defer context.logger = prev_logger
+	for _ in 0 ..< 4 {
+		handle_early_exit(dir, b, &trial, 0)
+	}
+	testing.expect(t, !trial_is_bad(trial, b.digest) && trial.crashes == 0)
+
+	handle_early_exit(dir, b, &trial, 1)
+	handle_early_exit(dir, b, &trial, 1)
+	testing.expect(t, trial_is_bad(trial, b.digest))
+
+	testing.expect(t, trial_clear_bad(&trial))
+	testing.expect(t, !trial_is_bad(trial, b.digest) && len(trial.bad) == 0)
 }

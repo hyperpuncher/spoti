@@ -61,6 +61,34 @@ Process :: struct {
 	running: bool,
 }
 
+Daemon_Lock :: struct {
+	handle: win.HANDLE,
+}
+
+// Acquire an exclusive, non-inheritable handle on <data_dir>/spoti.lock so only
+// one spoti instance owns the Soloist daemon lifecycle.
+try_acquire_lock :: proc(data_dir: string) -> (lock: Daemon_Lock, ok: bool) {
+	path := win.utf8_to_wstring(fmt.tprintf("%s/spoti.lock", data_dir), context.temp_allocator)
+	h := win.CreateFileW(
+		path,
+		win.GENERIC_WRITE,
+		0,
+		nil,
+		win.OPEN_ALWAYS,
+		win.FILE_ATTRIBUTE_NORMAL,
+		nil,
+	)
+	if h == win.INVALID_HANDLE_VALUE {return {}, false}
+	return {handle = h}, true
+}
+
+release_lock :: proc(lock: ^Daemon_Lock) {
+	if lock.handle != nil && lock.handle != win.INVALID_HANDLE_VALUE {
+		_ = win.CloseHandle(lock.handle)
+		lock.handle = nil
+	}
+}
+
 quote_windows_arg :: proc(b: ^strings.Builder, arg: string) {
 	strings.write_byte(b, '"')
 	for ch in arg {

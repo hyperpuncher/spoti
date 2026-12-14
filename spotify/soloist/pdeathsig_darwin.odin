@@ -1,7 +1,20 @@
 package soloist
 
+import "core:c"
 import "core:fmt"
 import "core:sys/posix"
+
+foreign import system_lib "system:System"
+
+@(private = "file")
+foreign system_lib {
+	flock :: proc(fd: posix.FD, operation: c.int) -> c.int ---
+}
+
+@(private = "file")
+DARWIN_LOCK_EX :: c.int(2)
+@(private = "file")
+DARWIN_LOCK_NB :: c.int(4)
 
 set_child_die_with_parent :: proc(parent_pid: posix.pid_t) {
 	_ = parent_pid
@@ -33,4 +46,8 @@ start_parent_watcher :: proc(child_pid: posix.pid_t) -> (fd: posix.FD, watcher: 
 	if wpid > 0 {return fds[1], wpid}
 	_ = posix.close(fds[1])
 	return -1, 0
+}
+
+try_lock_fd :: proc(fd: posix.FD) -> bool {
+	return flock(fd, DARWIN_LOCK_EX | DARWIN_LOCK_NB) == 0
 }

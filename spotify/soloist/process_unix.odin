@@ -17,6 +17,34 @@ Process :: struct {
 	running:     bool,
 }
 
+Daemon_Lock :: struct {
+	fd: posix.FD,
+}
+
+// Acquire an exclusive, non-blocking lock on <data_dir>/spoti.lock so only one
+// spoti instance owns the Soloist daemon lifecycle. CLOEXEC prevents the child
+// from inheriting the lock; the kernel releases it automatically on crash/exit.
+try_acquire_lock :: proc(data_dir: string) -> (lock: Daemon_Lock, ok: bool) {
+	path := strings.clone_to_cstring(
+		fmt.tprintf("%s/spoti.lock", data_dir),
+		context.temp_allocator,
+	)
+	fd := posix.open(path, {.WRONLY, .CREAT, .CLOEXEC}, {.IRUSR, .IWUSR})
+	if fd < 0 {return {-1}, false}
+	if !try_lock_fd(fd) {
+		_ = posix.close(fd)
+		return {-1}, false
+	}
+	return {fd = fd}, true
+}
+
+release_lock :: proc(lock: ^Daemon_Lock) {
+	if lock.fd >= 0 {
+		_ = posix.close(lock.fd)
+		lock.fd = -1
+	}
+}
+
 start_process :: proc(exe: string, args: []string) -> (proc_handle: Process, ok: bool) {
 	proc_handle.watch_pipe = -1
 	parent_pid := posix.getpid()
