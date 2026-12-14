@@ -7,6 +7,7 @@ import credential "../credential"
 import http "../http"
 import "core:encoding/json"
 import "core:fmt"
+import "core:log"
 import "core:os"
 import "core:strconv"
 import "core:strings"
@@ -261,6 +262,7 @@ select_or_download_build :: proc(
 
 @(private)
 worker_main :: proc(raw: rawptr) {
+	context.logger = diagnostic.logger()
 	c := (^Client)(raw)
 	root, root_ok := soloist_root()
 	if !root_ok {
@@ -392,7 +394,7 @@ run_session :: proc(
 			break
 		}
 		if time.tick_diff(time.tick_now(), deadline) <= 0 {
-			diagnostic.write("soloist startup timed out waiting for ws.port")
+			log.error("soloist startup timed out waiting for ws.port")
 			return
 		}
 		http.waiter_wait(&c.waiter, nil, 100)
@@ -401,12 +403,12 @@ run_session :: proc(
 
 	ws, ws_ok := http.ws_open(fmt.tprintf("ws://127.0.0.1:%d", port), &c.stop_flag)
 	if !ws_ok {
-		diagnostic.write("soloist local WebSocket connect failed")
+		log.warn("soloist local WebSocket connect failed")
 		return
 	}
 	defer http.ws_close(&ws)
 
-	diagnostic.writef("soloist connected ws port=%d", port)
+	log.infof("soloist connected ws port=%d", port)
 	_ = send_simple(&ws, "get_auth_state", &c.stop_flag)
 
 	proved := !trial_on_trial(trial^, build.digest)
@@ -445,17 +447,14 @@ run_session :: proc(
 					if fresh.digest != build.digest && !trial_is_bad(trial^, fresh.digest) {
 						_ = save_pointer(builds_dir, "pending.json", fresh)
 						staged_update = true
-						diagnostic.writef(
-							"soloist staged background update version=%s",
-							fresh.version,
-						)
+						log.infof("soloist staged background update version=%s", fresh.version)
 					}
 					free_build(&fresh)
 				}
 			}
 		}
 		if staged_update && !is_active {
-			diagnostic.write("soloist applying staged update while idle")
+			log.info("soloist applying staged update while idle")
 			return
 		}
 		if !logged_in && pair_grace != {} && time.tick_diff(time.tick_now(), pair_grace) <= 0 {
@@ -530,7 +529,7 @@ run_session :: proc(
 		for {
 			body, has_msg, ws_alive := http.ws_read(&ws)
 			if !ws_alive {
-				diagnostic.write("soloist local WebSocket disconnected")
+				log.warn("soloist local WebSocket disconnected")
 				return
 			}
 			if !has_msg {break}
@@ -560,11 +559,7 @@ run_session :: proc(
 			if !parsed {continue}
 			#partial switch kind {
 			case .Auth_State:
-				diagnostic.writef(
-					"soloist auth_state logged_in=%v active=%v",
-					now_logged_in,
-					is_active,
-				)
+				log.debugf("soloist auth_state logged_in=%v active=%v", now_logged_in, is_active)
 				logged_in = now_logged_in
 				if now_logged_in {
 					pair_grace = {}
@@ -578,7 +573,7 @@ run_session :: proc(
 					set_status(c, .Waiting_Pair)
 				}
 			case .Error:
-				diagnostic.writef("soloist ws error=%s", err_msg)
+				log.warnf("soloist ws error=%s", err_msg)
 			case .Playback_State, .Track_Changed:
 				if now_playing && !proved {
 					if trial_proved(trial, build^) {save_trial(builds_dir, trial^)}
@@ -656,13 +651,13 @@ send_get_queue :: proc(ws: ^http.WebSocket, cancel: ^bool) -> bool {
 
 @(private)
 handle_early_exit :: proc(builds_dir: string, build: Build, trial: ^Trial, exit_code: int) {
-	diagnostic.writef("soloist exited early code=%d version=%s", exit_code, build.version)
+	log.warnf("soloist exited early code=%d version=%s", exit_code, build.version)
 	if exit_code == 10 {
 		_ = os.remove(fmt.tprintf("%s/current.json", builds_dir))
 		return
 	}
 	if trial_crashed(trial, build) {
-		diagnostic.writef("soloist marked build bad version=%s", build.version)
+		log.errorf("soloist marked build bad version=%s", build.version)
 	}
 	save_trial(builds_dir, trial^)
 }

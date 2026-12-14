@@ -8,6 +8,7 @@ import diagnostic "../../diagnostic"
 import http "../http"
 import "base:runtime"
 import "core:fmt"
+import "core:log"
 import "core:mem/virtual"
 import "core:os"
 import "core:sync"
@@ -141,7 +142,7 @@ cache_prune :: proc(prefix: string, max_age: time.Duration) {
 		if entry.type == .Directory || time.since(entry.modification_time) <= max_age {continue}
 		if os.remove(entry.fullpath) == nil {removed += 1}
 	}
-	if removed > 0 {diagnostic.writef("library cache pruned prefix=%s files=%d", prefix, removed)}
+	if removed > 0 {log.infof("library cache pruned prefix=%s files=%d", prefix, removed)}
 }
 
 // One cached HTTPS GET. `prefix` keeps API entries and covers apart.
@@ -180,7 +181,7 @@ cached_get :: proc(
 	delete(fresh)
 	if stale > 0 {
 		if older, found := cache_read(prefix, address, stale); found {
-			diagnostic.writef("library api reused stale body status=%d", code)
+			log.warnf("library api reused stale body status=%d", code)
 			return older, 200, true
 		}
 	}

@@ -3,12 +3,12 @@
 // and automatic rollback on early crashes.
 package soloist
 
-import diagnostic "../../diagnostic"
 import http "../http"
 import "core:crypto/hash"
 import "core:encoding/hex"
 import "core:encoding/json"
 import "core:fmt"
+import "core:log"
 import "core:os"
 import "core:slice"
 import "core:strconv"
@@ -418,11 +418,11 @@ download_build :: proc(
 		progress_user,
 	)
 	if !downloaded || status != 200 {
-		diagnostic.writef("soloist download failed status=%d", status)
+		log.errorf("soloist download failed status=%d", status)
 		return
 	}
 	if !archive_safe(archive) {
-		diagnostic.write("soloist archive failed safety check")
+		log.error("soloist archive failed safety check")
 		return
 	}
 	extract_flag := strings.has_suffix(artifact, ".zip") ? "-xf" : "-xzf"
@@ -432,13 +432,13 @@ download_build :: proc(
 	)
 	_ = os.remove(archive)
 	if ex_err != nil || ex_state.exit_code != 0 {
-		diagnostic.write("soloist archive extract failed")
+		log.error("soloist archive extract failed")
 		return
 	}
 	exe := fmt.tprintf("%s/%s", stage, executable_name())
 	info, stat_err := os.lstat(exe, context.temp_allocator)
 	if stat_err != nil || info.type != .Regular {
-		diagnostic.write("soloist executable missing or not a regular file")
+		log.error("soloist executable missing or not a regular file")
 		return
 	}
 	when ODIN_OS != .Windows {
@@ -449,13 +449,13 @@ download_build :: proc(
 		context.temp_allocator,
 	)
 	if ver_err != nil || ver_state.exit_code != 0 {
-		diagnostic.write("soloist --version failed")
+		log.error("soloist --version failed")
 		return
 	}
 	at := now_unix()
 	version, built, parsed := parse_version(string(ver_out), at)
 	if !parsed {
-		diagnostic.write("soloist --version expired or invalid")
+		log.error("soloist --version expired or invalid")
 		return
 	}
 	defer if !ok {delete(version)}
@@ -473,6 +473,6 @@ download_build :: proc(
 		checked = at,
 		digest  = digest,
 	}
-	diagnostic.writef("soloist downloaded version=%s", build.version)
+	log.infof("soloist downloaded version=%s", build.version)
 	return build, true
 }

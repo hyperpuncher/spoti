@@ -1,12 +1,11 @@
 // Streaming approval is separate from the user's Web API grant.
 package session
 
-import diagnostic "../../diagnostic"
 import credential "../credential"
 import oauth "../oauth"
 import track "../track"
 import "core:crypto"
-import "core:fmt"
+import "core:log"
 import "core:strings"
 import "core:sync"
 import "core:time"
@@ -113,14 +112,14 @@ authorize :: proc(
 			if candidate == "" || (index == 1 && candidate == refresh) {continue}
 			fresh, result := oauth.refresh(candidate)
 			if index == 0 {
-				diagnostic.writef("streaming refresh=%v", result)
+				log.infof("streaming refresh=%v", result)
 			} else {
-				diagnostic.writef("streaming refresh stored=%v", result)
+				log.infof("streaming refresh stored=%v", result)
 			}
 			switch result {
 			case .Authorized:
 				if keyring_mode != .None && !credential.save(fresh.refresh) {
-					fmt.eprintln("keyring did not save rotated streaming sign-in")
+					log.warn("keyring did not save rotated streaming sign-in")
 				}
 				return fresh, true
 			case .Rejected:
@@ -130,13 +129,13 @@ authorize :: proc(
 					oauth.wipe_tokens(&authorization_tokens)
 				}
 			case .Network_Error, .Invalid_Response:
-				fmt.eprintln(
+				log.warn(
 					"could not refresh streaming sign-in; try again when Spotify is reachable",
 				)
 				return
 			}
 		}
-		diagnostic.write("streaming refresh rejected; sign-in required")
+		log.warn("streaming refresh rejected; sign-in required")
 	}
 	if cancel != nil && sync.atomic_load(cancel) {return}
 	// A stored grant that would not refresh must not open a browser here;
@@ -146,16 +145,16 @@ authorize :: proc(
 	status: oauth.Token_Result
 	tokens, browser, status = oauth.authorize(oauth.PLAYBACK_GRANT, .Playback, cancel)
 	if browser == .Bind_Failed {
-		fmt.eprintln("cannot listen on 127.0.0.1:8898 (is another player using it?)")
+		log.error("cannot listen on 127.0.0.1:8898 (is another player using it?)")
 		return
 	}
 	if browser != .Authorized {
-		if browser != .Cancelled {fmt.eprintln("browser approval did not complete:", browser)}
+		if browser != .Cancelled {log.warnf("browser approval did not complete: %v", browser)}
 		return
 	}
-	if status != .Authorized {fmt.eprintln("token exchange did not complete:", status); return}
+	if status != .Authorized {log.warnf("token exchange did not complete: %v", status); return}
 	if keyring_mode != .None && (tokens.refresh == "" || !credential.save(tokens.refresh)) {
-		fmt.eprintln("system keyring unavailable; browser approval will be needed next time")
+		log.warn("system keyring unavailable; browser approval will be needed next time")
 	}
 	return tokens, true
 }

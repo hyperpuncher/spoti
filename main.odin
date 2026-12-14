@@ -3,6 +3,7 @@ package main
 import "base:runtime"
 import c "core:c/libc"
 import "core:fmt"
+import "core:log"
 import "core:os"
 import "core:strings"
 import "core:sync"
@@ -739,6 +740,32 @@ apply_preview_setup :: proc(app: ^App) {
 	show_toast(app, fmt.tprintf("%s  (←/→ switch, T theme)", label))
 }
 
+@(private = "file")
+sdl_log_callback :: proc "c" (
+	userdata: rawptr,
+	category: sdl.LogCategory,
+	priority: sdl.LogPriority,
+	message: cstring,
+) {
+	_ = userdata
+	_ = category
+	if message == nil {return}
+	context = runtime.default_context()
+	context.logger = diagnostic.logger()
+	txt := strings.trim_right(string(message), "\r\n")
+	if txt == "" {return}
+	#partial switch priority {
+	case .CRITICAL, .ERROR:
+		log.errorf("sdl: %s", txt)
+	case .WARN:
+		log.warnf("sdl: %s", txt)
+	case .INFO:
+		log.infof("sdl: %s", txt)
+	case:
+		log.debugf("sdl: %s", txt)
+	}
+}
+
 main :: proc() {
 	verbose, do_logout, do_reset, preview_setup := false, false, false, false
 	for arg in os.args[1:] {
@@ -766,10 +793,12 @@ main :: proc() {
 		}
 		return
 	}
-	diagnostic.init(verbose)
-	diagnostic.write("application starting")
+	context.logger = diagnostic.init(verbose)
+	sdl.SetLogOutputFunction(sdl_log_callback, nil)
+	log.info("application starting")
 	defer {
-		diagnostic.write("clean shutdown")
+		log.info("clean shutdown")
+		sdl.SetLogOutputFunction(sdl.GetDefaultLogOutputFunction(), nil)
 		diagnostic.close()
 	}
 	app := App{}
@@ -779,7 +808,7 @@ main :: proc() {
 	defer ui.close(&app.state)
 	when ODIN_OS == .Darwin || ODIN_OS == .Windows {
 		if !sdl.SetWindowHitTest(app.state.window, window_header_hit_test, &app.state) {
-			fmt.eprintln("could not enable header dragging:", sdl.GetError())
+			log.warnf("could not enable header dragging: %s", sdl.GetError())
 		}
 	}
 
@@ -1468,7 +1497,7 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 			app.stage_max[1],
 			app.stage_max[2],
 		)
-		diagnostic.writef("text measures per frame=%d", app.state.text_measures / u64(app.stage_n))
+		log.debugf("text measures per frame=%d", app.state.text_measures / u64(app.stage_n))
 		app.state.text_measures = 0
 		app.stage_sum, app.stage_max, app.stage_n = {}, {}, 0
 	}

@@ -2,9 +2,9 @@
 // active, and the transfer call that moves playback between them.
 package library
 
-import diagnostic "../../diagnostic"
 import http "../http"
 import "core:encoding/json"
+import "core:log"
 import "core:strings"
 
 DEVICES_ADDRESS :: "https://api.spotify.com/v1/me/player/devices"
@@ -93,11 +93,11 @@ fetch_devices :: proc(
 	body, code, fetched := http.get(DEVICES_ADDRESS, {bearer = access, limit = 64 * 1024}, reuse)
 	defer delete(body)
 	if !fetched || code != 200 {
-		diagnostic.writef("connect devices fetch status=%d fetched=%v", code, fetched)
+		log.warnf("connect devices fetch status=%d fetched=%v", code, fetched)
 		return nil, code, false
 	}
 	devices, ok = parse_devices(body[:])
-	diagnostic.writef(
+	log.debugf(
 		"connect devices parse status=%d bytes=%d devices=%d ok=%v",
 		code,
 		len(body),
@@ -191,16 +191,16 @@ fetch_player_state :: proc(
 	body, code, fetched := http.get(PLAYER_ADDRESS, {bearer = access, limit = 64 * 1024}, reuse)
 	defer delete(body)
 	if !fetched || (code != 200 && code != 204) {
-		diagnostic.writef("connect player fetch status=%d fetched=%v", code, fetched)
+		log.warnf("connect player fetch status=%d fetched=%v", code, fetched)
 		return {}, code, false
 	}
 	if code == 204 {return {}, code, false}
 	state, ok = parse_player_state(body[:])
 	if !ok {
-		diagnostic.writef("connect player parse status=%d bytes=%d", code, len(body))
+		log.warnf("connect player parse status=%d bytes=%d", code, len(body))
 		return {}, code, false
 	}
-	diagnostic.writef(
+	log.debugf(
 		"connect player status=%d playing=%v progress=%d",
 		code,
 		state.playing,

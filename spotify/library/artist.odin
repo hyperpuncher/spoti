@@ -7,11 +7,11 @@
 // References: metadata.proto (Artist, TopTracks, Track), extended_metadata.proto.
 package library
 
-import diagnostic "../../diagnostic"
 import http "../http"
 import track "../track"
 import "base:runtime"
 import "core:fmt"
+import "core:log"
 import "core:time"
 
 ARTIST_V4 :: 8
@@ -62,7 +62,7 @@ fetch_artist_top_tracks :: proc(
 			API_STALE,
 			allocator,
 		); hit {
-			diagnostic.writef("artist reused stale top tracks")
+			log.warn("artist reused stale top tracks")
 			return stale, 200, true
 		}
 		return nil, artist_status, false
@@ -83,7 +83,7 @@ fetch_artist_top_tracks :: proc(
 			API_STALE,
 			allocator,
 		); hit {
-			diagnostic.writef("artist reused stale top tracks")
+			log.warn("artist reused stale top tracks")
 			return stale, 200, true
 		}
 		return nil, metadata_status, false

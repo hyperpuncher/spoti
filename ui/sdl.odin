@@ -2,6 +2,7 @@ package ui
 
 import c "core:c/libc"
 import "core:fmt"
+import "core:log"
 import "core:math"
 import "core:os"
 import native "native_text"
@@ -46,17 +47,17 @@ open :: proc(title: cstring, width, height: int) -> (state: State, ok: bool) {
 	when ODIN_OS == .Linux {
 		// Override wayland,x11 in the environment: XWayland is not a fallback.
 		if !sdl.SetHintWithPriority(sdl.HINT_VIDEO_DRIVER, "wayland", .OVERRIDE) {
-			fmt.eprintln("could not require the SDL3 Wayland driver")
+			log.error("could not require the SDL3 Wayland driver")
 			return
 		}
 	}
 	if !sdl.Init(sdl.INIT_VIDEO) {
-		fmt.eprintln("could not initialize SDL3 video:", sdl.GetError())
+		log.errorf("could not initialize SDL3 video: %s", sdl.GetError())
 		return
 	}
 	when ODIN_OS == .Linux {
 		if string(sdl.GetCurrentVideoDriver()) != "wayland" {
-			fmt.eprintln("native Wayland is required; refusing the SDL3 video fallback")
+			log.error("native Wayland is required; refusing the SDL3 video fallback")
 			sdl.Quit()
 			return
 		}
@@ -69,7 +70,7 @@ open :: proc(title: cstring, width, height: int) -> (state: State, ok: bool) {
 		&state.window,
 		&state.renderer,
 	) {
-		fmt.eprintln("could not create SDL3 window:", sdl.GetError())
+		log.errorf("could not create SDL3 window: %s", sdl.GetError())
 		close(&state)
 		return
 	}
@@ -77,7 +78,7 @@ open :: proc(title: cstring, width, height: int) -> (state: State, ok: bool) {
 	when ODIN_OS == .Windows {configure_windows_window(state.window)}
 	state.vsync = sdl.SetRenderVSync(state.renderer, 1)
 	_ = sdl.SetRenderDrawBlendMode(state.renderer, sdl.BLENDMODE_BLEND)
-	if !state.vsync {fmt.eprintln("SDL3 vsync unavailable; limiting frames to about 60 fps")}
+	if !state.vsync {log.warn("SDL3 vsync unavailable; limiting frames to about 60 fps")}
 	state.debug = SPOTI_DEBUG || len(os.get_env("SPOTI_DEBUG", context.temp_allocator)) > 0
 	state.fps_started = sdl.GetTicks()
 	if !init_text(&state) {close(&state); return}

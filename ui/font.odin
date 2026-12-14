@@ -2,6 +2,7 @@ package ui
 
 import "core:container/lru"
 import "core:fmt"
+import "core:log"
 import "core:os"
 import filepath "core:path/filepath"
 import "core:strings"
@@ -42,12 +43,12 @@ resolve_bundled :: proc(file: string) -> (path: string, ok: bool) {
 init_text :: proc(state: ^State) -> bool {
 	if state.text_backend != nil {return true}
 	path, ok := resolve_bundled(GEIST_VAR)
-	if !ok {fmt.eprintln("missing bundled font:", GEIST_VAR); return false}
+	if !ok {log.errorf("missing bundled font: %s", GEIST_VAR); return false}
 	defer delete(path)
 	c_path := strings.clone_to_cstring(path)
 	defer delete(c_path)
 	state.text_backend = native.open(c_path)
-	if state.text_backend == nil {fmt.eprintln("could not initialize native text"); return false}
+	if state.text_backend == nil {log.error("could not initialize native text"); return false}
 	// Clay callbacks replace the Odin context. Persistent text must still use
 	// its owner's allocator, including when tests enable memory tracking.
 	cache := new(Text_Cache)

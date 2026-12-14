@@ -2,7 +2,7 @@ package main
 
 import "base:runtime"
 import libc "core:c/libc"
-import "core:fmt"
+import "core:log"
 import "core:math"
 import "core:slice"
 import diagnostic "diagnostic"
@@ -128,9 +128,9 @@ trim_cover_textures :: proc(
 // array overflowed, so it stays even in non-verbose runs. Errors are rare.
 clay_error :: proc "c" (data: clay.ErrorData) {
 	context = runtime.default_context()
+	context.logger = diagnostic.logger()
 	message := string(data.errorText.chars[:data.errorText.length])
-	fmt.eprintln("clay:", data.errorType, message)
-	diagnostic.write(message)
+	log.errorf("clay: %v %s", data.errorType, message)
 	if data.errorType == .InternalError {
 		frames: [32]rawptr
 		depth := backtrace(raw_data(frames[:]), len(frames))
@@ -139,9 +139,7 @@ clay_error :: proc "c" (data: clay.ErrorData) {
 			if symbols != nil {
 				defer libc.free(symbols)
 				for i in 0 ..< depth {
-					line := fmt.aprintf("clay trace: %s", symbols[i])
-					diagnostic.write(line)
-					delete(line)
+					log.errorf("clay trace: %s", symbols[i])
 				}
 			}
 		}

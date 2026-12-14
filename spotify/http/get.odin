@@ -6,6 +6,7 @@ import c "core:c/libc"
 import "core:crypto"
 import "core:encoding/json"
 import "core:fmt"
+import "core:log"
 import "core:os"
 import "core:strings"
 import "core:sync"
@@ -241,7 +242,7 @@ request :: proc(
 		if delay := -time.since(web_api_resume_at()); delay > 0 {
 			seconds := int((delay + time.Second - 1) / time.Second)
 			if options.retry_after != nil {options.retry_after^ = seconds}
-			diagnostic.writef("web api request deferred retry-after=%ds", seconds)
+			log.warnf("web api request deferred retry-after=%ds", seconds)
 			return nil, 429, true
 		}
 	}
@@ -355,7 +356,7 @@ request :: proc(
 			seconds := retry_after > 0 ? min(retry_after, int(max(i32))) : 60
 			resume := time.time_add(time.now(), time.Duration(seconds) * time.Second)
 			web_api_defer_until(resume)
-			diagnostic.writef(
+			log.warnf(
 				"web api paused seconds=%d reason=%s",
 				seconds,
 				web_api_limit_reason(received.bytes[:]),

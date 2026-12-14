@@ -1,7 +1,7 @@
 package main
 
+import "core:log"
 import "core:strings"
-import diagnostic "diagnostic"
 import library "spotify/library"
 import mpris "spotify/mpris"
 import soloist "spotify/soloist"
@@ -269,11 +269,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 	}
 	if clicked && click_hit("footer_title", press, release) {
 		if !frame.link_album {
-			diagnostic.writef(
-				"footer title dead queue=%v items=%d",
-				frame.queue_at,
-				len(app.play_queue),
-			)
+			log.warnf("footer title dead queue=%v items=%d", frame.queue_at, len(app.play_queue))
 		} else {
 			preview := library.Entry {
 				name  = frame.foot_album,

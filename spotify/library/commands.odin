@@ -3,10 +3,10 @@
 // Bodies are empty; every parameter rides the query string.
 package library
 
-import diagnostic "../../diagnostic"
 import http "../http"
 import "core:encoding/json"
 import "core:fmt"
+import "core:log"
 import "core:net"
 import "core:strings"
 
@@ -89,7 +89,7 @@ send_command :: proc(
 	address, built := command_address(command, value, state, context.temp_allocator)
 	if !built {return 0, false}
 	code, sent := http.write(command_method(command), address, {bearer = access}, reuse)
-	diagnostic.writef("connect command=%v status=%d ok=%v", command, code, sent)
+	log.debugf("connect command=%v status=%d ok=%v", command, code, sent)
 	return code, sent && code == 204
 }
 
@@ -153,6 +153,6 @@ play_on_device :: proc(
 	}
 	body, code, sent := http.json_request("PUT", address, string(data), {bearer = access}, reuse)
 	delete(body)
-	diagnostic.writef("connect play status=%d ok=%v", code, sent)
+	log.debugf("connect play status=%d ok=%v", code, sent)
 	return code, sent && (code == 204 || code == 200)
 }

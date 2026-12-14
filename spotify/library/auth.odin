@@ -1,11 +1,10 @@
 // Separate Web API approval for account library reads and likes.
 package library
 
-import diagnostic "../../diagnostic"
 import credential "../credential"
 import oauth "../oauth"
 import "core:crypto"
-import "core:fmt"
+import "core:log"
 import "core:os"
 import "core:strings"
 import "core:sync"
@@ -49,16 +48,16 @@ authorize :: proc(cancel: ^bool = nil) -> (tokens: oauth.Tokens, result: Auth_Re
 	if !key_ok {return {}, .Missing_Client_ID}
 	grant := oauth.web_grant(client_id)
 	saved, found := credential.load(.Library)
-	diagnostic.writef("library authorize saved=%v", found)
+	log.infof("library authorize saved=%v", found)
 	if found {
 		fresh, status := oauth.refresh(saved, grant)
 		crypto.zero_explicit(raw_data(saved), len(saved))
 		delete(saved)
-		diagnostic.writef("library refresh=%v", status)
+		log.infof("library refresh=%v", status)
 		switch status {
 		case .Authorized:
 			if len(fresh.refresh) > 0 && !credential.save(fresh.refresh, .Library) {
-				fmt.eprintln("could not save rotated library sign-in")
+				log.warn("could not save rotated library sign-in")
 			}
 			return fresh, .Ready
 		case .Rejected:
@@ -72,11 +71,10 @@ authorize :: proc(cancel: ^bool = nil) -> (tokens: oauth.Tokens, result: Auth_Re
 	status: oauth.Token_Result
 	tokens, response, status = oauth.authorize(grant, .Library, cancel)
 	if response == .Bind_Failed {
-		fmt.eprintln("cannot listen for library browser approval")
-		diagnostic.write("library authorize listen-failed")
+		log.error("cannot listen for library browser approval")
 		return {}, .Unavailable
 	}
-	diagnostic.writef("library browser=%v", response)
+	log.infof("library browser=%v", response)
 	if response == .Cancelled {return {}, .Cancelled}
 	if response != .Authorized {return {}, .Unavailable}
 	if status != .Authorized {return {}, .Unavailable}
@@ -84,7 +82,7 @@ authorize :: proc(cancel: ^bool = nil) -> (tokens: oauth.Tokens, result: Auth_Re
 	// but do not reuse the previous account's responses or cached profile ID.
 	cache_prune("api", 0)
 	if len(tokens.refresh) > 0 && !credential.save(tokens.refresh, .Library) {
-		fmt.eprintln("system keyring unavailable; library approval will be needed next time")
+		log.warn("system keyring unavailable; library approval will be needed next time")
 	}
 	return tokens, .Ready
 }

@@ -4,13 +4,13 @@
 // values, cloned into the caller's response arena, leave the worker.
 package library
 
-import diagnostic "../../diagnostic"
 import http "../http"
 import session "../session"
 import track "../track"
 import "base:runtime"
 import "core:encoding/hex"
 import "core:fmt"
+import "core:log"
 import "core:strings"
 import "core:time"
 
@@ -77,7 +77,7 @@ fetch_playlist_rows :: proc(
 			allocator,
 			API_STALE,
 		); cached {
-			diagnostic.writef("playlist reused stale rows offset=%d", offset)
+			log.warnf("playlist reused stale rows offset=%d", offset)
 			return cached_rows, cached_total, cached_next, cached_more, 200, true
 		}
 		return nil, 0, 0, false, code, false
@@ -117,7 +117,7 @@ fetch_playlist_rows :: proc(
 			allocator,
 			API_STALE,
 		); cached {
-			diagnostic.writef("playlist reused stale rows offset=%d", offset)
+			log.warnf("playlist reused stale rows offset=%d", offset)
 			return cached_rows, cached_total, cached_next, cached_more, 200, true
 		}
 		return nil, 0, 0, false, metadata_code, false

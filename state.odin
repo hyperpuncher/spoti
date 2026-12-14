@@ -15,6 +15,7 @@ import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:thread"
+import diagnostic "diagnostic"
 import library "spotify/library"
 
 DEFAULT_SIDEBAR_WIDTH :: f32(360)
@@ -385,6 +386,7 @@ State_Saver :: struct {
 
 state_saver_run :: proc(pointer: rawptr) {
 	context = runtime.default_context()
+	context.logger = diagnostic.logger()
 	saver := (^State_Saver)(pointer)
 	for {
 		snap: State_Snapshot

@@ -10,6 +10,7 @@ import http "../http"
 import oauth "../oauth"
 import "base:runtime"
 import "core:fmt"
+import "core:log"
 import "core:mem/virtual"
 import "core:strings"
 import "core:sync"
@@ -164,6 +165,7 @@ Client :: struct {
 }
 
 run :: proc(pointer: rawptr) {
+	context.logger = diagnostic.logger()
 	client := (^Client)(pointer)
 	// Read-time TTLs only hide old bodies, so sweep them once at startup.
 	cache_prune("api", API_STALE)
@@ -173,7 +175,7 @@ run :: proc(pointer: rawptr) {
 	reuse := http.open_handle()
 	defer http.close_handle(reuse)
 	tokens, auth := authorize(&client.cancel)
-	diagnostic.writef("library auth=%v", auth)
+	log.infof("library auth=%v", auth)
 	if auth != .Ready {
 		if auth != .Cancelled {
 			_ = send(client, Result{kind = .Auth, auth = auth})
@@ -242,7 +244,7 @@ ensure_tokens :: proc(
 	grant := oauth.web_grant(client_id)
 	fresh, result := refresh(tokens.refresh, grant)
 	if result == .Rejected {
-		diagnostic.write("library refresh rejected; sign-in required")
+		log.warn("library refresh rejected; sign-in required")
 		credential.clear(.Library)
 		oauth.wipe_tokens(tokens)
 		tokens.expires_at = time.time_add(time.now(), -time.Second)
@@ -264,7 +266,7 @@ handle :: proc(
 	request: Request,
 	reuse: rawptr = nil,
 ) {
-	diagnostic.writef("library request=%v offset=%d", request.kind, request.offset)
+	log.debugf("library request=%v offset=%d", request.kind, request.offset)
 	if request.kind == .Auth {free_request(request); return} 	// result-only
 	result := Result {
 		request = request,
@@ -305,7 +307,7 @@ handle :: proc(
 				request,
 				reuse,
 			)
-			diagnostic.writef(
+			log.debugf(
 				"library rootlist offset=%d status=%d ok=%v rows=%d",
 				request.offset,
 				result.status,
@@ -530,6 +532,7 @@ handle :: proc(
 }
 
 run_covers :: proc(pointer: rawptr) {
+	context.logger = diagnostic.logger()
 	client := (^Client)(pointer)
 	reuse := http.open_handle()
 	defer http.close_handle(reuse)
@@ -613,7 +616,7 @@ start :: proc(client: ^Client) -> (ok: bool) {
 		worker = thread.create_and_start_with_data(client, run_covers)
 		if worker == nil {return false}
 	}
-	diagnostic.write("library and cover workers started")
+	log.info("library and cover workers started")
 	client.state = .Authorizing
 	client.remaining_initial = 3
 	for kind in ([]Kind{Kind.Playlists, Kind.Albums, Kind.Artists}) {
@@ -1298,7 +1301,7 @@ apply :: proc(client: ^Client, result: Result) {
 			case local.status == 429:
 				delay := rate_limit_delay(client, local.retry_after)
 				client.page_at = time.time_add(time.now(), delay)
-				diagnostic.writef(
+				log.warnf(
 					"library rate limited retry-after=%ds backoff-ms=%d",
 					local.retry_after,
 					int(delay / time.Millisecond),
@@ -1323,15 +1326,13 @@ apply :: proc(client: ^Client, result: Result) {
 		client.rate_limited, client.page_failures = 0, 0
 		if client.remaining_initial > 0 {client.remaining_initial -= 1}
 		destination := &client.pages[i]
-		message := fmt.aprintf(
+		log.debugf(
 			"library page merge: kind=%v existing=%d incoming=%d capacity=%d",
 			local.list,
 			len(destination.items),
 			len(local.page.items),
 			cap(destination.items),
 		)
-		diagnostic.write(message)
-		delete(message)
 		// A revalidation lands after the warm cache paint and replaces it;
 		// later pages still append.
 		if !destination.ready || local.refresh {
@@ -1542,7 +1543,7 @@ apply :: proc(client: ^Client, result: Result) {
 		local.query = ""
 		diagnostic.result("search", local.ok, local.status, 0, 0, false)
 	case .Me:
-		diagnostic.writef(
+		log.debugf(
 			"library me status=%d ok=%v has_id=%v",
 			local.status,
 			local.ok,
@@ -1555,7 +1556,7 @@ apply :: proc(client: ^Client, result: Result) {
 	case .Devices:
 		client.devices_pending = false
 		client.devices_error = !local.ok
-		diagnostic.writef(
+		log.debugf(
 			"library devices status=%d ok=%v count=%d",
 			local.status,
 			local.ok,
@@ -1566,17 +1567,12 @@ apply :: proc(client: ^Client, result: Result) {
 		client.devices = local.devices
 		local.devices = nil
 	case .Transfer:
-		diagnostic.writef("library transfer status=%d ok=%v", local.status, local.ok)
+		log.debugf("library transfer status=%d ok=%v", local.status, local.ok)
 		client.transfer_pending = false
 	case .Command:
-		diagnostic.writef(
-			"library command=%v status=%d ok=%v",
-			local.command,
-			local.status,
-			local.ok,
-		)
+		log.debugf("library command=%v status=%d ok=%v", local.command, local.status, local.ok)
 	case .Play_Context:
-		diagnostic.writef("library play_context status=%d ok=%v", local.status, local.ok)
+		log.debugf("library play_context status=%d ok=%v", local.status, local.ok)
 	case .Player_State:
 		client.player_state_pending = false
 		if local.ok || local.status == 204 {
@@ -1604,7 +1600,7 @@ apply :: proc(client: ^Client, result: Result) {
 			}
 		}
 		verb := removed ? "remove-from-playlist" : "add-to-playlist"
-		diagnostic.writef("library %s ok=%v status=%d", verb, local.ok, local.status)
+		log.debugf("library %s ok=%v status=%d", verb, local.ok, local.status)
 		diagnostic.result(verb, local.ok, local.status, 0, 0, false)
 	}
 }
@@ -1648,7 +1644,7 @@ restart :: proc(client: ^Client) -> bool {
 }
 
 stop :: proc(client: ^Client) {
-	diagnostic.write("library workers stopping")
+	log.info("library workers stopping")
 	stop_workers(client)
 	for &page in client.pages {free_page(&page)}
 	free_detail(&client.detail)

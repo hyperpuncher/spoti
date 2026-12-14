@@ -2,7 +2,7 @@
 package ui
 
 import "base:runtime"
-import "core:fmt"
+import "core:log"
 import win "core:sys/windows"
 import sdl "vendor:sdl3"
 
@@ -77,7 +77,7 @@ configure_windows_window :: proc(window: ^sdl.Window) {
 	// The core setter omits its BOOL result; verify registration separately.
 	data: win.DWORD_PTR
 	if !GetWindowSubclass(hwnd, windows_frame_proc, 1, &data) {
-		fmt.eprintln("could not integrate native window controls")
+		log.warn("could not integrate native window controls")
 		return
 	}
 	extend_windows_frame(hwnd)

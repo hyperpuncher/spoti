@@ -2,12 +2,12 @@
 // Like a library page, a detail owns one arena and is released in one call.
 package library
 
-import diagnostic "../../diagnostic"
 import http "../http"
 import session "../session"
 import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
+import "core:log"
 import "core:mem/virtual"
 import "core:net"
 import "core:slice"
@@ -980,18 +980,18 @@ fetch_me :: proc(access: string, reuse: rawptr = nil) -> (id: string, status: in
 	body, code, fetched := http.get(ME_ADDRESS, {bearer = access, limit = 64 * 1024}, reuse)
 	defer delete(body)
 	if !fetched || code != 200 {
-		diagnostic.writef("library me fetch status=%d fetched=%v", code, fetched)
+		log.warnf("library me fetch status=%d fetched=%v", code, fetched)
 		return "", code, false
 	}
 	profile: struct {
 		id: string,
 	}
 	if json.unmarshal(body[:], &profile, allocator = context.temp_allocator) != nil {
-		diagnostic.writef("library me parse status=%d bytes=%d", code, len(body))
+		log.warnf("library me parse status=%d bytes=%d", code, len(body))
 		return "", code, false
 	}
 	if !safe_id(profile.id, account = true) {
-		diagnostic.writef("library me id rejected len=%d", len(profile.id))
+		log.warnf("library me id rejected len=%d", len(profile.id))
 		return "", code, false
 	}
 	cache_write("api", ME_CACHE_KEY, transmute([]u8)profile.id)
