@@ -86,12 +86,19 @@ apply_ws_message_updates_state_and_queue_across_events :: proc(t: ^testing.T) {
 	k, ok = apply_ws_message(transmute([]u8)pause_json, &state, &queue)
 	testing.expect(t, ok && k == .Playback_Changed && !state.playing)
 
-	queue_json := `{"type":"queue_changed","upcoming":[{"source":"queue","item":{"uri":"spotify:track:t2","entity_type":"track","decorations":{"identity":{"name":"Queued Track"},"playback":{"duration_ms":200000},"creators":[{"entity":{"uri":"spotify:artist:a3","decorations":{"identity":{"name":"Artist C"}}}}]}}}]}`
-	k, ok = apply_ws_message(transmute([]u8)queue_json, &state, &queue)
-	testing.expect(t, ok && k == .Queue_Changed && len(queue) == 1)
-	testing.expect(t, queue[0].queued)
+	previous: [dynamic]Track_Info
+	defer free_queue(&previous)
+	queue_json := `{"type":"queue_changed","previous":[{"source":"context","item":{"uri":"spotify:track:t0","entity_type":"track","decorations":{"identity":{"name":"Earlier Song"},"playback":{"duration_ms":170000,"content_ratings":["explicit"]},"creators":[{"entity":{"uri":"spotify:artist:a0","decorations":{"identity":{"name":"Artist Z"}}}}]}}}],"upcoming":[{"source":"queue","item":{"uri":"spotify:track:t2","entity_type":"track","decorations":{"identity":{"name":"Queued Track"},"playback":{"duration_ms":200000},"creators":[{"entity":{"uri":"spotify:artist:a3","decorations":{"identity":{"name":"Artist C"}}}}]}}},{"source":"context","item":{"uri":"spotify:media:dj123","entity_type":"unknown","decorations":{"playback":{"duration_ms":0}}}}]}`
+	k, ok = apply_ws_message(transmute([]u8)queue_json, &state, &queue, &previous)
+	testing.expect(t, ok && k == .Queue_Changed && len(queue) == 2 && len(previous) == 1)
+	testing.expect(t, queue[0].queued && !queue[0].commentary)
 	testing.expect_value(t, queue[0].name, "Queued Track")
+	testing.expect(t, queue[1].commentary)
+	testing.expect_value(t, previous[0].name, "Earlier Song")
+	testing.expect(t, previous[0].explicit)
+	testing.expect_value(t, len(state.track.artists), 2)
 }
+
 
 @(test)
 quality_prefs_writes_very_high_or_lossless_and_preserves_other_keys :: proc(t: ^testing.T) {

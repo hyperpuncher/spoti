@@ -28,6 +28,7 @@ app_input_click :: proc(app: ^App, frame: ^Frame) {
 // returns true if the press was consumed by drag-arming.
 arm_track_drag :: proc(app: ^App, p: sdl.FPoint, tracks: Visible_Items) -> bool {
 	if !app.library_client.detail.ready ||
+	   app.library_client.detail.live_session ||
 	   app.library_client.release_feed.open ||
 	   app.queue_open && hit("queue_panel", p) ||
 	   app.device_open && hit("device_panel", p) ||
@@ -86,6 +87,8 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		}
 		if uri !=
 		   "" {open_link_menu(&app.menu, frame.mouse_right, uri)} else {app.menu.open = false}
+	} else if frame.right_clicked && open_dj_menu_at(app, frame.mouse_right) {
+		// Handled by the live DJ session view.
 	} else if frame.right_clicked {
 		open_menu_at(
 			&app.menu,
@@ -247,7 +250,8 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			index := queue_item_at(app.play_index, visible.queue, press)
 			if index >= 0 &&
 			   index == queue_item_at(app.play_index, visible.queue, release) &&
-			   index < len(app.play_queue) {
+			   index < len(app.play_queue) &&
+			   !app.play_queue[index].commentary {
 				uris := [1]string{app.play_queue[index].uri}
 				if app_start_playback(app, "", "", uris[:]) {
 					frame.track_selected = app_select_play_item(app, index)
@@ -474,7 +478,21 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			}
 			if !handled && app.library_client.detail.ready {
 				if detail := &app.library_client.detail;
-				   detail.source == .Artist &&
+				   detail.live_session && click_hit("dj_skip", press, release) {
+					if app.remote_control {
+						_ = library.send_player_command(&app.library_client, .Next)
+					} else if app_soloist_ready(app) {
+						soloist.send(&app.soloist_client, .Next)
+					}
+					handled = true
+				} else if detail.live_session && click_hit("dj_restart", press, release) {
+					if app_start_dj(app, detail^) {
+						state_note_recent(&app.app_state, detail_card_uri(detail^))
+						app.order_dirty = true
+						app.state_dirty = true
+					}
+					handled = true
+				} else if detail.source == .Artist &&
 				   !library.detail_loading_visible(&app.library_client) &&
 				   click_hit("hero_radio", press, release) {
 					handled = app_open_radio(
@@ -531,7 +549,12 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 							visible.singles,
 						)
 				}
-				if !handled && click_hit("detail_rows", press, release) {
+				if !handled && dj_detail_active(app, app.library_client.detail) {
+					handled = dj_click_links(app, press, release)
+				}
+				if !handled &&
+				   !app.library_client.detail.live_session &&
+				   click_hit("detail_rows", press, release) {
 					for index in visible.tracks.first ..< visible.tracks.last {
 						if !click_hit("track_row", press, release, u32(index)) {continue}
 						// A linked artist or album opens its own page instead

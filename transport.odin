@@ -98,7 +98,8 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 	}
 	if clicked &&
 	   (click_hit("footer_shuffle", press, release) ||
-			   detail_play_enabled(&app.library_client) &&
+			   !app.library_client.detail.live_session &&
+				   detail_play_enabled(&app.library_client) &&
 				   click_hit("hero_shuffle", press, release)) {
 		app.shuffle = !app.shuffle
 		if app.remote_control {

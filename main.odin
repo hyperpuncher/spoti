@@ -325,7 +325,9 @@ app_sign_out :: proc(app: ^App, frame: ^Frame, reset_client_id: bool) {
 	free_context_menu(&app.menu)
 	nav_free_all(&app.nav)
 	free_play_queue(&app.play_queue)
+	free_play_queue(&app.play_previous)
 	app.play_index = -1
+	clear_dj_start(&app.dj_start)
 	app.stage = .Idle
 	app.remote_control, app.device_open, app.queue_open = false, false, false
 	app.soloist_setup_open, app.soloist_edit_key = false, false
@@ -561,7 +563,9 @@ App :: struct {
 	displayed_cover:       string,
 	footer_uri:            string, // URI currently matched by title/artist/displayed_cover
 	play_queue:            [dynamic]Play_Item,
+	play_previous:         [dynamic]Play_Item,
 	play_index:            int,
+	dj_start:              DJ_Start,
 	queue_detail:          string,
 	using editor:          ui.Editor,
 	search_mode:           bool,
@@ -864,6 +868,8 @@ main :: proc() {
 		delete(app.displayed_cover)
 		delete(app.footer_uri)
 		free_play_queue(&app.play_queue)
+		free_play_queue(&app.play_previous)
+		clear_dj_start(&app.dj_start)
 		delete(app.queue_detail)
 		ui.editor_destroy(&app.editor)
 		free_state(&app.app_state)
@@ -1153,9 +1159,10 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 		shown_ms = seek_position_ms(point.x, box.x, box.width, shown_duration)
 	}
 	progress := shown_duration > 0 ? f32(shown_ms) / f32(shown_duration) : 0
+	soloist_buffering := app_soloist_active(app) && app.soloist_snap.state.buffering
 	button := "play"
 	if app.stage == .Paused {button = "resume"}
-	if app.stage == .Playing {button = "pause"}
+	if app.stage == .Playing || soloist_buffering || app.dj_start.active {button = "pause"}
 	if app.remote_control {button = remote.playing ? "pause" : "play"}
 	status := ""
 	switch app.stage {
@@ -1172,7 +1179,7 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 		shown_title, shown_status = remote.title, remote.artist
 		if remote.device != "" {
 			if remote.artist != "" {
-				shown_status = fmt.tprintf("%s · %s", remote.artist, remote.device)
+				shown_status = fmt.tprintf("%s  •  %s", remote.artist, remote.device)
 			} else {
 				shown_status = fmt.tprintf("Controlling %s", remote.device)
 			}
@@ -1190,6 +1197,12 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 	if !app.remote_control {
 		if footer_synced {replace_string(&app.displayed_cover, shown_cover)}
 		shown_cover = app.displayed_cover
+		if app.soloist_snap.state.track.commentary &&
+		   app.library_client.detail.live_session &&
+		   app.textures.by_key[cover_key(shown_cover)] == nil &&
+		   app.library_client.detail.image != "" {
+			shown_cover = app.library_client.detail.image
+		}
 	}
 	// The footer links the playing album and each known artist.
 	// Only expose live queue links when they belong to the displayed track,
@@ -1294,7 +1307,7 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 		scroll_x           = app.autoscroll_anchor.x,
 		scroll_y           = app.autoscroll_anchor.y,
 		current_uri        = app.remote_control ? remote.uri : app.selected,
-		playing            = app.remote_control ? remote.playing : app.stage == .Playing,
+		playing            = app.remote_control ? remote.playing : app.stage == .Playing || soloist_buffering || app.dj_start.active,
 		soloist_setup      = app.soloist_setup_open,
 		soloist_edit_key   = app.soloist_edit_key,
 		soloist_status     = app.soloist_snap.status,
@@ -1303,6 +1316,9 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 		soloist_downloaded = app.soloist_snap.download_done,
 		soloist_total      = app.soloist_snap.download_total,
 		soloist_lossless   = app.app_state.soloist_lossless,
+		dj_active          = !app.dj_start.active && dj_detail_active(app, app.library_client.detail),
+		dj_starting        = app.dj_start.active && app.library_client.detail.live_session,
+		dj_previous        = app.play_previous[:],
 	}
 	for &glide, area in app.smooth {
 		if !scroll_wheel(SCROLL_AREA_ID[area], frame.wheel.y, frame.density, &glide) {continue}
@@ -1476,17 +1492,21 @@ app_persist :: proc(app: ^App, frame: ^Frame) {
 		detail_ready &&
 		!detail_matches_uri(app.library_client.detail, app.app_state.last_collection)
 	played_state := &app.app_state.last_played
-	if app.selected != played_state.track ||
-	   app.title != played_state.title ||
-	   app.artist != played_state.artist ||
-	   app.player_cover != played_state.cover ||
+	playable_selected := strings.has_prefix(app.selected, "spotify:track:")
+	if (playable_selected &&
+		   (app.selected != played_state.track ||
+				   app.title != played_state.title ||
+				   app.artist != played_state.artist ||
+				   app.player_cover != played_state.cover)) ||
 	   (detail_ready &&
 			   (collection_changed ||
 					   app.app_state.last_saved != app.library_client.detail.liked)) {
-		replace_string(&played_state.track, app.selected)
-		replace_string(&played_state.title, app.title)
-		replace_string(&played_state.artist, app.artist)
-		replace_string(&played_state.cover, app.player_cover)
+		if playable_selected {
+			replace_string(&played_state.track, app.selected)
+			replace_string(&played_state.title, app.title)
+			replace_string(&played_state.artist, app.artist)
+			replace_string(&played_state.cover, app.player_cover)
+		}
 		if detail_ready {
 			collection := detail_card_uri(app.library_client.detail)
 			replace_string(&app.app_state.last_collection, collection)
@@ -1497,7 +1517,9 @@ app_persist :: proc(app: ^App, frame: ^Frame) {
 	}
 	// Links persist only from a live queue item, never blanked by its
 	// absence: the resumed footer keeps linking until a new track lands.
-	if app.play_index >= 0 && app.play_index < len(app.play_queue) {
+	if app.play_index >= 0 &&
+	   app.play_index < len(app.play_queue) &&
+	   !app.play_queue[app.play_index].commentary {
 		item := app.play_queue[app.play_index]
 		item_first, item_first_uri := "", ""
 		if len(item.artist_links) > 0 {
@@ -1526,8 +1548,21 @@ app_persist :: proc(app: ^App, frame: ^Frame) {
 	if app.state_dirty {
 		app.state_dirty = false
 		// Snapshot into an arena and write off the UI thread.
+		// Omit DJ commentary entries so persisted resume queues only hold tracks.
+		clean_queue := make([dynamic]Play_Item, 0, len(app.play_queue), context.temp_allocator)
+		clean_index := -1
+		for item, idx in app.play_queue {
+			if item.commentary {continue}
+			if idx == app.play_index {clean_index = len(clean_queue)}
+			append(&clean_queue, item)
+		}
+		if clean_index < 0 {
+			clear(&clean_queue)
+			clean_index = 0
+		}
 		view := app.app_state
-		view.last_played.queue = app.play_queue
+		view.last_played.queue = clean_queue
+		view.last_played.queue_index = clean_index
 		state_saver_queue(&app.state_saver, &view)
 	}
 	if frame.pressed || frame.clicked {app.first_frame = true}

@@ -154,7 +154,6 @@ fetch_session_playlist_detail :: proc(
 	reuse: rawptr = nil,
 	refresh: bool = false,
 	cache_only: bool = false,
-	cancel: ^bool = nil,
 ) -> (
 	result: Detail,
 	status: int,
@@ -184,17 +183,7 @@ fetch_session_playlist_detail :: proc(
 	header, parsed := playlist_attributes(attributes)
 	if !parsed || header.name == "" {status = PLAYLIST_INVALID_RESPONSE; return}
 	if len(detail.rows) == 0 && header.context_url != "" {
-		if cache_only {status = 0; return}
-		lexicon_rows, lexicon_status, resolved := fetch_lexicon_rows(
-			access,
-			header.context_url,
-			allocator,
-			cancel,
-			reuse,
-		)
-		if !resolved {status = lexicon_status; return}
-		detail.rows, detail.total, detail.next_offset, detail.has_more =
-			lexicon_rows, len(lexicon_rows), len(lexicon_rows), false
+		detail.live_session = true
 	}
 	detail.ready, detail.source = true, .Playlist
 	detail.id = strings.clone(id, allocator)

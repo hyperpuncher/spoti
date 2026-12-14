@@ -54,6 +54,8 @@ ICON_NAMES :: []string {
 	"radio",
 	"user",
 	"heart-filled",
+	"rotate-cw",
+	"dot",
 }
 
 // Tint lives in the texture color mod, not the pixels, so a theme switch

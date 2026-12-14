@@ -2,19 +2,34 @@
 package soloist
 
 import "core:encoding/json"
+import "core:slice"
 import "core:strings"
 import "core:time"
+
+Artist_Info :: struct {
+	name: string,
+	uri:  string,
+}
 
 Track_Info :: struct {
 	uri:         string,
 	name:        string,
 	artist:      string,
-	artist_uri:  string,
+	artists:     []Artist_Info,
 	album:       string,
 	album_uri:   string,
 	cover:       string,
 	duration_ms: int,
+	explicit:    bool,
+	commentary:  bool, // Spotify AI DJ voice break (spotify:media: / unknown entity)
 	queued:      bool, // true when source == "queue" (manual addition)
+}
+
+@(private)
+is_commentary_entity :: proc(uri, entity_type, name, artist: string) -> bool {
+	if strings.has_prefix(uri, "spotify:media:") {return true}
+	if artist == "DJ X" && (name == "Welcome" || name == "Up next") {return true}
+	return entity_type == "unknown" && name == "" && !strings.has_prefix(uri, "spotify:track:")
 }
 
 Repeat_Mode :: enum {
@@ -27,6 +42,7 @@ Playback_State :: struct {
 	logged_in:    bool,
 	active:       bool,
 	playing:      bool,
+	buffering:    bool,
 	volume:       int, // 0..100, or -1 if unknown
 	position_ms:  int,
 	timestamp_ms: i64, // Unix ms when position_ms was sampled
@@ -57,7 +73,11 @@ free_track_info :: proc(t: ^Track_Info) {
 	delete(t.uri)
 	delete(t.name)
 	delete(t.artist)
-	delete(t.artist_uri)
+	for a in t.artists {
+		delete(a.name)
+		delete(a.uri)
+	}
+	delete(t.artists)
 	delete(t.album)
 	delete(t.album_uri)
 	delete(t.cover)
@@ -65,15 +85,27 @@ free_track_info :: proc(t: ^Track_Info) {
 }
 
 clone_track_info :: proc(t: Track_Info, allocator := context.allocator) -> Track_Info {
+	artists: []Artist_Info
+	if len(t.artists) > 0 {
+		artists = make([]Artist_Info, len(t.artists), allocator)
+		for a, i in t.artists {
+			artists[i] = {
+				name = strings.clone(a.name, allocator),
+				uri  = strings.clone(a.uri, allocator),
+			}
+		}
+	}
 	return {
 		uri = strings.clone(t.uri, allocator),
 		name = strings.clone(t.name, allocator),
 		artist = strings.clone(t.artist, allocator),
-		artist_uri = strings.clone(t.artist_uri, allocator),
+		artists = artists,
 		album = strings.clone(t.album, allocator),
 		album_uri = strings.clone(t.album_uri, allocator),
 		cover = strings.clone(t.cover, allocator),
 		duration_ms = t.duration_ms,
+		explicit = t.explicit,
+		commentary = t.commentary,
 		queued = t.queued,
 	}
 }
@@ -89,6 +121,7 @@ clone_playback_state :: proc(s: Playback_State, allocator := context.allocator) 
 		logged_in = s.logged_in,
 		active = s.active,
 		playing = s.playing,
+		buffering = s.buffering,
 		volume = s.volume,
 		position_ms = s.position_ms,
 		timestamp_ms = s.timestamp_ms,
@@ -104,6 +137,12 @@ free_queue :: proc(q: ^[dynamic]Track_Info) {
 	for &item in q^ {free_track_info(&item)}
 	delete(q^)
 	q^ = nil
+}
+
+clone_queue :: proc(items: []Track_Info, allocator := context.allocator) -> [dynamic]Track_Info {
+	out := make([dynamic]Track_Info, 0, len(items), allocator)
+	for item in items {append(&out, clone_track_info(item, allocator))}
+	return out
 }
 
 // Live interpolated playback position in milliseconds.
@@ -130,12 +169,14 @@ wire_cover :: struct {
 @(private)
 wire_entity :: struct {
 	uri:         string,
+	entity_type: string,
 	decorations: struct {
 		identity:        struct {
 			name: string,
 		},
 		playback:        struct {
-			duration_ms: int,
+			duration_ms:     int,
+			content_ratings: []string,
 		},
 		visual_identity: struct {
 			cover: []wire_cover,
@@ -196,20 +237,32 @@ extract_track :: proc(
 	ok: bool,
 ) {
 	if e.uri == "" {return}
-	artists := strings.builder_make(context.temp_allocator)
-	first_artist_uri := ""
+	artists_buf := strings.builder_make(context.temp_allocator)
+	artist_count := 0
 	for creator in e.decorations.creators {
-		name := creator.entity.decorations.identity.name
-		if name == "" {continue}
-		if strings.builder_len(artists) > 0 {strings.write_string(&artists, ", ")}
-		strings.write_string(&artists, name)
-		if first_artist_uri == "" {first_artist_uri = creator.entity.uri}
+		if creator.entity.decorations.identity.name != "" {artist_count += 1}
+	}
+	artist_list: []Artist_Info
+	if artist_count > 0 {
+		artist_list = make([]Artist_Info, artist_count, allocator)
+		at := 0
+		for creator in e.decorations.creators {
+			name := creator.entity.decorations.identity.name
+			if name == "" {continue}
+			if strings.builder_len(artists_buf) > 0 {strings.write_string(&artists_buf, ", ")}
+			strings.write_string(&artists_buf, name)
+			artist_list[at] = {
+				name = strings.clone(name, allocator),
+				uri  = strings.clone(creator.entity.uri, allocator),
+			}
+			at += 1
+		}
 	}
 	return {
 			uri = strings.clone(e.uri, allocator),
 			name = strings.clone(e.decorations.identity.name, allocator),
-			artist = strings.clone(strings.to_string(artists), allocator),
-			artist_uri = strings.clone(first_artist_uri, allocator),
+			artist = strings.clone(strings.to_string(artists_buf), allocator),
+			artists = artist_list,
 			album = strings.clone(
 				e.decorations.parent.entity.decorations.identity.name,
 				allocator,
@@ -217,6 +270,13 @@ extract_track :: proc(
 			album_uri = strings.clone(e.decorations.parent.entity.uri, allocator),
 			cover = strings.clone(pick_cover(e.decorations.visual_identity.cover), allocator),
 			duration_ms = max(0, e.decorations.playback.duration_ms),
+			explicit = slice.contains(e.decorations.playback.content_ratings, "explicit"),
+			commentary = is_commentary_entity(
+				e.uri,
+				e.entity_type,
+				e.decorations.identity.name,
+				strings.to_string(artists_buf),
+			),
 			queued = queued,
 		},
 		true
@@ -243,10 +303,28 @@ wire_message :: struct {
 		repeat:  string,
 	},
 	item:      wire_entity,
-	upcoming:  []struct {
-		source: string,
-		item:   wire_entity,
-	},
+	previous:  []wire_queue_entry,
+	upcoming:  []wire_queue_entry,
+}
+
+@(private)
+wire_queue_entry :: struct {
+	source: string,
+	item:   wire_entity,
+}
+
+@(private)
+replace_queue_entries :: proc(
+	dst: ^[dynamic]Track_Info,
+	entries: []wire_queue_entry,
+	allocator := context.allocator,
+) {
+	free_queue(dst)
+	dst^ = make([dynamic]Track_Info, 0, len(entries), allocator)
+	for entry in entries {
+		t := extract_track(entry.item, entry.source == "queue", allocator) or_continue
+		append(dst, t)
+	}
 }
 
 @(private)
@@ -283,6 +361,7 @@ apply_ws_message :: proc(
 	body: []u8,
 	state: ^Playback_State,
 	queue: ^[dynamic]Track_Info,
+	previous: ^[dynamic]Track_Info = nil,
 	err_msg: ^string = nil,
 	allocator := context.allocator,
 ) -> (
@@ -295,12 +374,13 @@ apply_ws_message :: proc(
 	case "auth_state":
 		state.logged_in = wire.logged_in
 		state.active = wire.is_active
-		if !state.active {state.playing = false}
+		if !state.active {state.playing, state.buffering = false, false}
 		return .Auth_State, true
 	case "playback_state":
 		state.logged_in = true
 		state.active = wire.is_active
 		state.playing = wire.is_active && wire.status == "playing"
+		state.buffering = wire.is_active && wire.status == "buffering"
 		if vol := parse_volume(wire.volume); vol >= 0 {state.volume = vol}
 		state.position_ms = max(0, wire.position.position_ms)
 		state.timestamp_ms = wire.position.timestamp_ms
@@ -333,6 +413,7 @@ apply_ws_message :: proc(
 			}
 		}
 		state.playing = now_playing
+		state.buffering = state.active && wire.status == "buffering"
 		return .Playback_Changed, true
 	case "volume_changed":
 		if vol := parse_volume(wire.volume); vol >= 0 {state.volume = vol}
@@ -345,6 +426,7 @@ apply_ws_message :: proc(
 			state.timestamp_ms = now_ms
 			state.playing = false
 		}
+		if !state.active {state.buffering = false}
 		return .Device_Changed, true
 	case "context_changed":
 		replace_str(&state.context_uri, wire.ctx.uri, allocator)
@@ -359,12 +441,8 @@ apply_ws_message :: proc(
 		state.speed = wire.position.speed
 		return .Position_Sync, true
 	case "queue_changed":
-		free_queue(queue)
-		queue^ = make([dynamic]Track_Info, 0, len(wire.upcoming), allocator)
-		for entry in wire.upcoming {
-			t := extract_track(entry.item, entry.source == "queue", allocator) or_continue
-			append(queue, t)
-		}
+		replace_queue_entries(queue, wire.upcoming, allocator)
+		if previous != nil {replace_queue_entries(previous, wire.previous, allocator)}
 		return .Queue_Changed, true
 	case "command_result":
 		return .Command_Result, true

@@ -1418,7 +1418,8 @@ detail_rows_ready :: proc(client: ^library.Client) -> bool {
 	return(
 		client.detail.ready &&
 		client.detail.rows_error == 0 &&
-		slice.any_of_proc(client.detail.rows[:], library.row_loaded) \
+		(client.detail.live_session ||
+				slice.any_of_proc(client.detail.rows[:], library.row_loaded)) \
 	)
 }
 
@@ -1456,7 +1457,7 @@ hero_metadata :: proc(detail: ^library.Detail) -> (metadata, summary: string) {
 	for part in parts {
 		if part != "" {parts[used] = part; used += 1}
 	}
-	metadata = strings.join(parts[:used], " • ", context.temp_allocator)
+	metadata = strings.join(parts[:used], "  •  ", context.temp_allocator)
 	if detail.source == .Artist {return metadata, ""}
 	// A loaded page is not a collection total. Do not fetch extra pages here.
 	visible_total := library.detail_visual_count(detail^)
@@ -1509,7 +1510,7 @@ hero_banner :: proc(
 	if metadata == "" {
 		metadata = summary
 	} else if summary != "" {
-		metadata = fmt.tprintf("%s • %s", metadata, summary)
+		metadata = fmt.tprintf("%s  •  %s", metadata, summary)
 	}
 	if clay.UI(clay.ID("hero_banner"))(
 	{layout = {sizing = {width = clay.SizingFixed(available), height = clay.SizingFixed(height)}}},
@@ -1566,6 +1567,7 @@ hero_banner :: proc(
 
 detail_hero :: proc(
 	detail: ^library.Detail,
+	view: View,
 	textures: ^Textures,
 	ui_state: ^ui.State,
 	available_width, viewport_height, d: f32,
@@ -1623,11 +1625,46 @@ detail_hero :: proc(
 			},
 		},
 		) {
-			clay.Text(detail.label, {fontSize = 13, textColor = theme.text})
+			if detail.live_session {
+				if clay.UI(clay.ID("dj_hero_label"))(
+				{
+					layout = {
+						sizing = {width = clay.SizingFit()},
+						childGap = u16(7 * d),
+						childAlignment = {y = .Center},
+					},
+				},
+				) {
+					dot_live := view.dj_starting || (view.dj_active && view.playing)
+					if clay.UI()(
+					{
+						layout = {
+							sizing = {
+								width = clay.SizingFixed(8 * d),
+								height = clay.SizingFixed(8 * d),
+							},
+						},
+						backgroundColor = dot_live ? theme.green : view.dj_active ? theme.muted : theme.card,
+						cornerRadius = clay.CornerRadiusAll(4 * d),
+					},
+					) {}
+					clay.Text(
+						"Live DJ session",
+						{fontSize = 13, textColor = theme.text, wrapMode = .None},
+					)
+				}
+			} else {
+				clay.Text(detail.label, {fontSize = 13, textColor = theme.text})
+			}
 			clay.Text(title, title_style)
-			metadata, summary := hero_metadata(detail)
+			metadata, summary := "", ""
+			if detail.live_session {
+				metadata = dj_hero_status(detail, view)
+			} else {
+				metadata, summary = hero_metadata(detail)
+			}
 			if len(detail.artist_links) > 0 {
-				tail := metadata == "" ? "" : fmt.tprintf(" • %s", metadata)
+				tail := metadata == "" ? "" : fmt.tprintf("  •  %s", metadata)
 				tail_width := hero_text_width(ui_state, tail, 14, 0)
 				if clay.UI()(
 				{
@@ -1749,7 +1786,18 @@ detail_page :: proc(
 			}
 			return false
 		}
-		detail_hero(detail, textures, ui_state, available_width, viewport_height, d, hero_cache)
+		detail_hero(
+			detail,
+			view,
+			textures,
+			ui_state,
+			available_width,
+			viewport_height,
+			d,
+			hero_cache,
+		)
+		dj_split_actions :=
+			detail.live_session && view.dj_active && available_width < DJ_SINGLE_ROW_MIN_WIDTH * d
 		if clay.UI()(
 		{
 			layout = {
@@ -1766,9 +1814,11 @@ detail_page :: proc(
 			// Artists play their Popular tracks; the queue builds from
 			// the same rows as every other collection.
 			{
+				dj_running := view.dj_starting || (view.dj_active && view.playing)
+				play_icon := detail.live_session && dj_running ? "pause-filled" : "play-filled"
 				round_play_button(
 					"hero_play",
-					"play-filled",
+					play_icon,
 					textures,
 					fx,
 					d,
@@ -1778,7 +1828,7 @@ detail_page :: proc(
 					theme.hero_hover,
 					play_enabled,
 				)
-				if detail.source != .Radio {
+				if !detail.live_session && detail.source != .Radio {
 					icon_button(
 						"hero_shuffle",
 						"shuffle",
@@ -1833,6 +1883,33 @@ detail_page :: proc(
 					d,
 				)
 			}
+			if detail.live_session && view.dj_active && !dj_split_actions {
+				if clay.UI()(
+				{
+					layout = {
+						sizing = {width = clay.SizingFit()},
+						childGap = u16(10 * d),
+						childAlignment = {y = .Center},
+					},
+				},
+				) {
+					dj_action_pills(view, textures, ui_state, d)
+				}
+			}
+		}
+		if dj_split_actions {
+			if clay.UI()(
+			{
+				layout = {
+					sizing = {width = clay.SizingGrow(), height = clay.SizingFixed(42 * d)},
+					padding = {left = u16(28 * d), right = u16(28 * d)},
+					childGap = u16(10 * d),
+					childAlignment = {y = .Center},
+				},
+			},
+			) {
+				dj_action_pills(view, textures, ui_state, d)
+			}
 		}
 		// All collection pages share the same space below their controls.
 		list_spacer(24 * d)
@@ -1855,6 +1932,9 @@ detail_page :: proc(
 		}
 		if library.detail_loading_visible(client) {
 			loading_spinner(fx, d)
+		} else if detail.live_session {
+			dj_session_page(detail, view, textures, available_width, dt, d, ui_state)
+			has_scroll = true
 		} else if detail.source == .Artist {
 			artist_page(
 				detail,

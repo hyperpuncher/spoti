@@ -12,24 +12,15 @@ Context_Track :: struct {
 }
 
 Context_Page :: struct {
-	next_page_url:       string,
-	next_page_url_camel: string `json:"nextPageUrl"`,
-	tracks:              []Context_Track,
+	tracks: []Context_Track,
 }
 
 Playback_Context :: struct {
-	uri:      string,
-	pages:    []Context_Page,
-	metadata: struct {
-		lexicon_context_url: string,
-	},
+	uri:   string,
+	pages: []Context_Page,
 }
 
-context_page_next_url :: proc(page: Context_Page) -> string {
-	return page.next_page_url != "" ? page.next_page_url : page.next_page_url_camel
-}
-
-// Only DJ lexicon session endpoints may be followed from server-supplied hm:// URLs.
+// Validate server-supplied hm://lexicon-session-provider/ URLs used to identify dynamic playlists.
 lexicon_endpoint :: proc(hm_url: string) -> (endpoint: string, ok: bool) {
 	if len(hm_url) > 512 || !strings.has_prefix(hm_url, "hm://lexicon-session-provider/") {return}
 	rest := hm_url[len("hm:/"):]
@@ -67,7 +58,6 @@ fetch_context_json :: proc(
 }
 
 // The returned strings and rows belong to the caller's temporary allocator.
-// Empty shells that name a lexicon session (Spotify AI DJ) follow that session.
 fetch_context :: proc(
 	access, uri: string,
 	cancel: ^bool,
@@ -79,57 +69,5 @@ fetch_context :: proc(
 ) {
 	encoded := net.percent_encode(uri, context.temp_allocator)
 	endpoint := fmt.tprintf("/context-resolve/v1/%s", encoded)
-	ctx, status, ok = fetch_context_json(Playback_Context, access, endpoint, cancel, reuse)
-	if !ok {return}
-	for page in ctx.pages {
-		if len(page.tracks) > 0 {return ctx, status, true}
-	}
-	if ctx.metadata.lexicon_context_url != "" {
-		return fetch_context_url(access, ctx.metadata.lexicon_context_url, cancel, reuse)
-	}
-	return ctx, status, true
-}
-
-// Resolve a DJ lexicon session URL into its context pages.
-fetch_context_url :: proc(
-	access, hm_url: string,
-	cancel: ^bool,
-	reuse: rawptr,
-) -> (
-	ctx: Playback_Context,
-	status: int,
-	ok: bool,
-) {
-	endpoint, valid := lexicon_endpoint(hm_url)
-	if !valid {return {}, -1, false}
-	return fetch_context_json(
-		Playback_Context,
-		access,
-		endpoint,
-		cancel,
-		reuse,
-		accept = "application/json",
-	)
-}
-
-// Fetch the next set of a paged lexicon context. The endpoint answers with a bare ContextPage.
-fetch_context_page :: proc(
-	access, next_page_url: string,
-	cancel: ^bool,
-	reuse: rawptr,
-) -> (
-	page: Context_Page,
-	status: int,
-	ok: bool,
-) {
-	endpoint, valid := lexicon_endpoint(next_page_url)
-	if !valid {return {}, -1, false}
-	return fetch_context_json(
-		Context_Page,
-		access,
-		endpoint,
-		cancel,
-		reuse,
-		accept = "application/json",
-	)
+	return fetch_context_json(Playback_Context, access, endpoint, cancel, reuse)
 }

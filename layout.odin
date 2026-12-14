@@ -224,6 +224,9 @@ View :: struct {
 	soloist_downloaded: i64,
 	soloist_total:      i64,
 	soloist_lossless:   bool,
+	dj_active:          bool, // open dynamic playlist matches Soloist's active context
+	dj_starting:        bool, // fresh DJ session requested; suppress stale pre-play snapshot
+	dj_previous:        []Play_Item, // borrowed; tracks already played in this session
 }
 
 chip :: proc(
@@ -1262,7 +1265,7 @@ SOLOIST_COPY := [soloist.Status]struct {
 		"Pair once in Spotify",
 		"Select this device in Connect from any Spotify app.",
 	},
-	.Ready        = {"Playback settings", "Soloist is running · updates automatically"},
+	.Ready        = {"Playback settings", "Soloist is running  •  updates automatically"},
 	.Error        = {"Local playback unavailable", "Could not start Spotify Soloist."},
 	.Disabled     = {
 		"Local playback unsupported",
@@ -1296,7 +1299,10 @@ soloist_setup_screen :: proc(view: View, textures: ^Textures, d: f32) {
 			status := view.soloist_edit_key ? soloist.Status.Missing_Key : view.soloist_status
 			title, subtitle := SOLOIST_COPY[status].title, SOLOIST_COPY[status].subtitle
 			if status == .Ready && len(view.soloist_version) > 0 {
-				subtitle = fmt.tprintf("Soloist %s · updates automatically", view.soloist_version)
+				subtitle = fmt.tprintf(
+					"Soloist %s  •  updates automatically",
+					view.soloist_version,
+				)
 			} else if status == .Error && len(view.soloist_error) > 0 {
 				subtitle = view.soloist_error
 			}

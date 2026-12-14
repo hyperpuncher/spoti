@@ -6,7 +6,6 @@ import "base:runtime"
 import "core:encoding/base64"
 import "core:fmt"
 import "core:strings"
-import "core:sync"
 
 valid_radio_id :: proc(id: string) -> bool {
 	prefixes := [?]string{"track:", "artist:"}
@@ -26,8 +25,6 @@ radio_uri :: proc(seed: string) -> string {
 }
 
 RADIO_TRACK_LIMIT :: 50
-DJ_TARGET_TRACKS :: 25
-DJ_MAX_EXTRA_PAGES :: 4
 
 append_context_tracks :: proc(
 	uris: ^[dynamic]string,
@@ -83,43 +80,6 @@ hydrate_context_tracks :: proc(
 	if !parsed {return nil, PLAYLIST_INVALID_RESPONSE, false}
 	if len(parsed_rows) == 0 {return nil, 404, false}
 	return parsed_rows, 200, true
-}
-
-// Resolve a dynamic DJ session and follow a few next_page_url sets so playback
-// has a full set of tracks without auto-paging endlessly.
-fetch_lexicon_rows :: proc(
-	access, context_url: string,
-	allocator: runtime.Allocator,
-	cancel: ^bool,
-	reuse: rawptr,
-) -> (
-	rows: [dynamic]Track_Row,
-	status: int,
-	ok: bool,
-) {
-	resolved, code, fetched := session.fetch_context_url(access, context_url, cancel, reuse)
-	if !fetched {return nil, code, false}
-	uris := make([dynamic]string, 0, RADIO_TRACK_LIMIT, context.temp_allocator)
-	seen := make(map[string]bool, context.temp_allocator)
-	for page in resolved.pages {
-		append_context_tracks(&uris, &seen, page, RADIO_TRACK_LIMIT)
-	}
-	next_url := ""
-	if len(resolved.pages) > 0 {
-		next_url = session.context_page_next_url(resolved.pages[len(resolved.pages) - 1])
-	}
-	for _ in 0 ..< DJ_MAX_EXTRA_PAGES {
-		if len(uris) >= DJ_TARGET_TRACKS || next_url == "" {break}
-		if cancel != nil && sync.atomic_load(cancel) {return nil, -1, false}
-		page, _, page_ok := session.fetch_context_page(access, next_url, cancel, reuse)
-		if !page_ok {break}
-		before := len(uris)
-		append_context_tracks(&uris, &seen, page, RADIO_TRACK_LIMIT)
-		next := session.context_page_next_url(page)
-		if len(uris) == before || next == next_url {break}
-		next_url = next
-	}
-	return hydrate_context_tracks(access, uris[:], allocator, cancel, reuse)
 }
 
 // Resolve one mix and hydrate its rows in a batch. Playback uses these

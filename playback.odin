@@ -27,6 +27,8 @@ Play_Item :: struct {
 	album_uri:    string,
 	cover:        string,
 	source_row:   int, // 1-based collection slot; 0 for manual additions or unknown
+	explicit:     bool,
+	commentary:   bool, // true for DJ voice breaks (spotify:media: / unknown entity)
 	queued:       bool, // added manually; not a row from the playing collection
 }
 
@@ -151,6 +153,43 @@ app_soloist_active :: proc(app: ^App) -> bool {
 	return app.soloist_snap.status == .Ready && app.soloist_snap.state.active
 }
 
+DJ_START_TIMEOUT_MS :: u64(3000)
+
+DJ_Start :: struct {
+	active:     bool,
+	started_at: u64,
+	prev_track: string,
+	prev_gen:   u64,
+}
+
+clear_dj_start :: proc(s: ^DJ_Start) {
+	delete(s.prev_track)
+	s^ = {}
+}
+
+// True when the open dynamic playlist (e.g. Spotify AI DJ) is the live Soloist context.
+dj_detail_active :: proc(app: ^App, detail: library.Detail) -> bool {
+	return(
+		detail.ready &&
+		detail.live_session &&
+		app_soloist_active(app) &&
+		detail_matches_uri(detail, app.soloist_snap.state.context_uri) \
+	)
+}
+
+// Start or restart a live DJ session and suppress the stale pre-play Soloist
+// snapshot until the fresh session begins buffering or playing.
+app_start_dj :: proc(app: ^App, detail: library.Detail) -> bool {
+	uri := detail_card_uri(detail)
+	if uri == "" || !app_start_playback(app, uri) {return false}
+	replace_string(&app.queue_detail, uri)
+	app.dj_start.active = true
+	app.dj_start.started_at = sdl.GetTicks()
+	replace_string(&app.dj_start.prev_track, app.soloist_snap.state.track.uri)
+	app.dj_start.prev_gen = app.soloist_snap.queue_gen
+	return true
+}
+
 soloist_needs_setup :: proc(status: soloist.Status) -> bool {
 	return status not_in (bit_set[soloist.Status]{.Ready, .Starting, .Disabled})
 }
@@ -251,11 +290,13 @@ app_start_playback :: proc(
 	return false
 }
 
-// Mirror Soloist's current track and upcoming Connect queue into app.play_queue,
+// Mirror Soloist's current track, upcoming queue, and recently played tracks,
 // reusing album_uri and artist_links from existing items or the open detail page.
 sync_soloist_queue :: proc(app: ^App) {
 	old := app.play_queue
 	defer free_play_queue(&old)
+	old_prev := app.play_previous
+	defer free_play_queue(&old_prev)
 	st := app.soloist_snap.state
 	count := (st.track.uri != "" ? 1 : 0) + len(app.soloist_snap.queue)
 	app.play_queue = make([dynamic]Play_Item, 0, count)
@@ -267,14 +308,29 @@ sync_soloist_queue :: proc(app: ^App) {
 	) -> Play_Item {
 		album_uri := info.album_uri
 		artist_links: []library.Artist_Link
-		fallback_artist: [1]library.Artist_Link
-		for prev in old {
-			if prev.uri != info.uri {continue}
-			if album_uri == "" && prev.album_uri != "" {album_uri = prev.album_uri}
-			if len(prev.artist_links) > 0 {artist_links = prev.artist_links}
-			if album_uri != "" && len(artist_links) > 0 {break}
+		if len(info.artists) > 0 {
+			artist_links = make([]library.Artist_Link, len(info.artists))
+			for a, i in info.artists {
+				artist_links[i] = {
+					name = strings.clone(a.name),
+					uri  = strings.clone(a.uri),
+				}
+			}
 		}
+		borrowed_links: []library.Artist_Link
 		if album_uri == "" || len(artist_links) == 0 {
+			for prev in old {
+				if prev.uri != info.uri {continue}
+				if album_uri == "" && prev.album_uri != "" {album_uri = prev.album_uri}
+				if len(artist_links) == 0 &&
+				   len(borrowed_links) == 0 &&
+				   len(prev.artist_links) > 0 {
+					borrowed_links = prev.artist_links
+				}
+				if album_uri != "" && (len(artist_links) > 0 || len(borrowed_links) > 0) {break}
+			}
+		}
+		if album_uri == "" || (len(artist_links) == 0 && len(borrowed_links) == 0) {
 			for row in detail.rows {
 				if row.uri != info.uri {continue}
 				if album_uri == "" {
@@ -283,26 +339,26 @@ sync_soloist_queue :: proc(app: ^App) {
 						album_uri = library.library_uri(.Album, detail.id, context.temp_allocator)
 					}
 				}
-				if len(artist_links) == 0 {artist_links = row.artist_links}
+				if len(artist_links) == 0 && len(borrowed_links) == 0 {
+					borrowed_links = row.artist_links
+				}
 				break
 			}
 		}
-		if len(artist_links) == 0 && info.artist_uri != "" {
-			fallback_artist[0] = {
-				name = info.artist,
-				uri  = info.artist_uri,
-			}
-			artist_links = fallback_artist[:]
+		if len(artist_links) == 0 && len(borrowed_links) > 0 {
+			artist_links = library.clone_artist_links(borrowed_links)
 		}
 		return {
 			uri = strings.clone(info.uri),
 			name = strings.clone(info.name),
 			duration_ms = info.duration_ms,
 			artist = strings.clone(info.artist),
-			artist_links = library.clone_artist_links(artist_links),
+			artist_links = artist_links,
 			album = strings.clone(info.album),
 			album_uri = strings.clone(album_uri),
 			cover = strings.clone(info.cover),
+			explicit = info.explicit,
+			commentary = info.commentary,
 			queued = info.queued,
 		}
 	}
@@ -311,6 +367,11 @@ sync_soloist_queue :: proc(app: ^App) {
 	}
 	for q in app.soloist_snap.queue {
 		append(&app.play_queue, enrich(q, old[:], detail))
+	}
+	app.play_previous = make([dynamic]Play_Item, 0, len(app.soloist_snap.previous))
+	for p in app.soloist_snap.previous {
+		if p.commentary {continue}
+		append(&app.play_previous, enrich(p, old_prev[:], detail))
 	}
 	app.play_index = st.track.uri != "" ? 0 : -1
 }
@@ -325,8 +386,10 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 	prev_playing := app.soloist_snap.state.playing
 	prev_queue_gen := app.soloist_snap.queue_gen
 	prev_track := ""
+	prev_track_name := ""
 	if changed {
 		prev_track = strings.clone(app.soloist_snap.state.track.uri, context.temp_allocator)
+		prev_track_name = strings.clone(app.soloist_snap.state.track.name, context.temp_allocator)
 		soloist.free_snapshot(&app.soloist_snap)
 		app.soloist_snap = soloist.snapshot(&app.soloist_client)
 		app.soloist_version = ver
@@ -379,6 +442,25 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 	}
 
 	st := app.soloist_snap.state
+	if app.dj_start.active {
+		if sdl.GetTicks() - app.dj_start.started_at >= DJ_START_TIMEOUT_MS {
+			clear_dj_start(&app.dj_start)
+			frame.redraw = true
+		} else if changed && st.active {
+			matches := detail_matches_uri(app.library_client.detail, st.context_uri)
+			if st.context_uri != "" && !matches {
+				clear_dj_start(&app.dj_start)
+				frame.redraw = true
+			} else if matches &&
+			   (st.playing || (st.buffering && len(app.soloist_snap.queue) > 0)) &&
+			   (st.track.commentary ||
+					   st.track.uri != app.dj_start.prev_track ||
+					   app.soloist_snap.queue_gen != app.dj_start.prev_gen) {
+				clear_dj_start(&app.dj_start)
+				frame.redraw = true
+			}
+		}
+	}
 	if st.active {
 		if !app.seek_dragging {
 			now_ms := time.to_unix_nanoseconds(time.now()) / 1_000_000
@@ -398,10 +480,13 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 		if next_stage != app.stage {frame.redraw = true}
 		app.stage = next_stage
 		if st.track.uri != "" {
-			if st.track.uri != app.selected || st.track.name != app.title {frame.redraw = true}
+			title :=
+				st.track.commentary ? (st.track.name != "" ? fmt.tprintf("DJ  •  %s", st.track.name) : "DJ commentary") : st.track.name
+			artist := st.track.commentary && st.track.artist == "" ? "DJ" : st.track.artist
+			if st.track.uri != app.selected || title != app.title {frame.redraw = true}
 			replace_string(&app.selected, st.track.uri)
-			replace_string(&app.title, st.track.name)
-			replace_string(&app.artist, st.track.artist)
+			replace_string(&app.title, title)
+			replace_string(&app.artist, artist)
 			replace_string(&app.player_cover, st.track.cover)
 			replace_string(&app.displayed_cover, st.track.cover)
 			replace_string(&app.footer_uri, st.track.uri)
@@ -422,6 +507,7 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 		}
 		if app.soloist_snap.queue_gen != prev_queue_gen ||
 		   st.track.uri != prev_track ||
+		   st.track.name != prev_track_name ||
 		   !prev_active {
 			sync_soloist_queue(app)
 			frame.redraw = true
@@ -590,6 +676,21 @@ queue_detail_rows :: proc(items: ^[dynamic]Play_Item, detail: ^library.Detail) {
 // start playback on Soloist or the active remote Connect device.
 app_queue_detail :: proc(app: ^App, index: int) -> bool {
 	detail := &app.library_client.detail
+	if detail.live_session {
+		if app.dj_start.active {
+			clear_dj_start(&app.dj_start)
+			soloist.send(&app.soloist_client, .Pause)
+			return true
+		}
+		if dj_detail_active(app, detail^) {
+			soloist.send(
+				&app.soloist_client,
+				app.stage == .Playing || app.soloist_snap.state.buffering ? .Pause : .Play,
+			)
+			return true
+		}
+		return app_start_dj(app, detail^)
+	}
 	if index < 0 || index >= len(detail.rows) {return false}
 	target_uri := detail.rows[index].uri
 	if target_uri == "" {return false}

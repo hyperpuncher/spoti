@@ -57,6 +57,7 @@ Snapshot :: struct {
 	build_version:  string,
 	state:          Playback_State,
 	queue:          [dynamic]Track_Info,
+	previous:       [dynamic]Track_Info,
 	queue_gen:      u64,
 }
 
@@ -66,6 +67,7 @@ free_snapshot :: proc(s: ^Snapshot) {
 	delete(s.build_version)
 	free_playback_state(&s.state)
 	free_queue(&s.queue)
+	free_queue(&s.previous)
 	s^ = {}
 }
 
@@ -87,6 +89,7 @@ Client :: struct {
 	build_version:  string,
 	state:          Playback_State,
 	queue:          [dynamic]Track_Info,
+	previous:       [dynamic]Track_Info,
 	queue_gen:      u64,
 	version:        u64, // atomic; bumped whenever Snapshot-visible fields change
 }
@@ -126,6 +129,7 @@ stop :: proc(c: ^Client) {
 	delete(c.build_version)
 	free_playback_state(&c.state)
 	free_queue(&c.queue)
+	free_queue(&c.previous)
 	c^ = {}
 }
 
@@ -143,8 +147,6 @@ send :: proc(c: ^Client, kind: Command_Kind, text := "", value := 0, flag := fal
 
 snapshot :: proc(c: ^Client, allocator := context.allocator) -> Snapshot {
 	sync.guard(&c.mutex)
-	q := make([dynamic]Track_Info, 0, len(c.queue), allocator)
-	for item in c.queue {append(&q, clone_track_info(item, allocator))}
 	return {
 		status = c.status,
 		error = strings.clone(c.error, allocator),
@@ -153,7 +155,8 @@ snapshot :: proc(c: ^Client, allocator := context.allocator) -> Snapshot {
 		device_name = strings.clone(c.device_name, allocator),
 		build_version = strings.clone(c.build_version, allocator),
 		state = clone_playback_state(c.state, allocator),
-		queue = q,
+		queue = clone_queue(c.queue[:], allocator),
+		previous = clone_queue(c.previous[:], allocator),
 		queue_gen = c.queue_gen,
 	}
 }
@@ -540,7 +543,7 @@ run_session :: proc(
 			{
 				sync.guard(&c.mutex)
 				was_logged_in = c.state.logged_in
-				kind, parsed = apply_ws_message(body, &c.state, &c.queue, &err_msg)
+				kind, parsed = apply_ws_message(body, &c.state, &c.queue, &c.previous, &err_msg)
 				if parsed {
 					now_logged_in = c.state.logged_in
 					is_active = c.state.active

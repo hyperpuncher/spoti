@@ -144,7 +144,7 @@ release_feed_page :: proc(
 		) {
 			clay.Text("What's New", {fontId = 2, fontSize = 28, textColor = theme.text})
 			clay.Text(
-				"Music from artists you follow • Last seven days",
+				"Music from artists you follow  •  Last seven days",
 				{fontSize = 14, textColor = theme.muted},
 			)
 			if clay.UI()(

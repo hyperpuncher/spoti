@@ -90,6 +90,7 @@ Detail :: struct {
 	total:             int,
 	owner_id:          string, // playlist only; who can change the items
 	collaborative:     bool, // playlist only; collaborators can change the items
+	live_session:      bool, // server-driven live playlist (e.g. AI DJ); rows come from playback
 	revision:          string, // playlist4 revision bytes (arena-owned) for exact cache reuse
 	rows:              [dynamic]Track_Row, // sparse-indexed by slot; uri == "" means unloaded
 	pages:             [dynamic]Detail_Page, // per-page loaded state and playable count

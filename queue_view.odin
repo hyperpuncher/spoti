@@ -47,23 +47,28 @@ queue_row :: proc(
 		},
 		) {
 			text_width := max(0, width - 68 * d)
+			title :=
+				item.commentary ? "DJ commentary" : item.name != "" ? item.name : "Track title unavailable"
 			fitted_text(
 				ui_state,
-				item.name != "" ? item.name : "Track title unavailable",
+				title,
 				text_width,
 				{
 					fontId = 3,
 					fontSize = 14,
-					textColor = current ? theme.green : theme.text,
+					textColor = current ? theme.green : item.commentary ? theme.muted : theme.text,
 					wrapMode = .None,
 				},
 			)
-			fitted_text(
-				ui_state,
-				item.artist,
-				text_width,
-				{fontSize = 12, textColor = theme.muted, wrapMode = .None},
-			)
+			subtitle := item.commentary ? "Next set" : item.artist
+			if subtitle != "" {
+				fitted_text(
+					ui_state,
+					subtitle,
+					text_width,
+					{fontSize = 12, textColor = theme.muted, wrapMode = .None},
+				)
+			}
 		}
 		if clay.UI()(
 		{layout = {sizing = {width = clay.SizingFixed(36 * d)}, childAlignment = {x = .Right}}},
