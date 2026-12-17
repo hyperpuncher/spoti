@@ -1,6 +1,5 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 set windows-shell := ["bash", "-euc"]
-set script-interpreter := ["bash", "-euo", "pipefail"]
 
 # Git Bash must not rewrite native compiler and linker switches as file paths.
 export MSYS_NO_PATHCONV := "1"
@@ -30,9 +29,8 @@ _prepare:
 	{{prepare_windows}}sh scripts/build-mpris.sh && sh scripts/build-text.sh
 
 # Build dev or optimized portable release binary (keeps runtime safety checks).
-[arg('profile', pattern='dev|release')]
 build profile="dev": _prepare
-	odin build . -out:{{binary}} {{platform_flags}} {{ if profile == "dev" { curl_flags + " " + debug_flags } else { release_flags + " " + release_linker_flags } }}
+	odin build . -out:{{binary}} {{platform_flags}} {{ if profile == "dev" { curl_flags + " " + debug_flags } else if profile == "release" { release_flags + " " + release_linker_flags } else { error("unsupported profile: " + profile) } }}
 
 # Build the release archive for the host platform.
 bundle: (build "release")
@@ -55,9 +53,9 @@ check: _prepare
 # Packages build and run in parallel; output stays per package. Clay and
 # SDL font state are process-global, so the root and ui packages run their
 # own tests on one thread.
-[script]
 test: _prepare
-	set +e
+	#!/usr/bin/env bash
+	set -u
 	packages=(. ui spotify/oauth spotify/session spotify/soloist spotify/library spotify/track spotify/artwork spotify/http diagnostic)
 	if [[ {{os()}} == macos ]]; then packages+=(spotify/credential); fi
 	name() { [ "$1" = . ] && echo main || echo "${1//\//_}"; }
