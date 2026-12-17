@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 concurrency:
   group: build-${{ github.ref }}
@@ -54,12 +53,9 @@ jobs:
         run: |
           just check
           just test
-      - name: build
+      - name: bundle
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-        run: just release
-      - name: archive
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-        run: sh packaging/linux/bundle.sh "build/spoti-linux-${{ matrix.arch }}-${GITHUB_SHA:0:12}.tar.zst"
+        run: just bundle
       - name: package deb
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -68,7 +64,7 @@ jobs:
           else
             version="0.0.0~git.${GITHUB_SHA:0:12}"
           fi
-          deb="build/spoti-linux-${{ matrix.deb_arch }}-${GITHUB_SHA:0:12}.deb"
+          deb="build/release/spoti-linux-${{ matrix.deb_arch }}.deb"
           sh packaging/linux/deb.sh "$deb" "$version" "${{ matrix.deb_arch }}"
           dpkg-deb -I "$deb"
           sudo apt-get install -y --no-install-recommends "./$deb"
@@ -76,13 +72,13 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         with:
-          path: build/spoti-linux-${{ matrix.arch }}-*.tar.zst
+          path: build/release/spoti-linux-${{ matrix.arch }}.tar.zst
           archive: false
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         with:
-          path: build/spoti-linux-${{ matrix.deb_arch }}-*.deb
+          path: build/release/spoti-linux-${{ matrix.deb_arch }}.deb
           archive: false
           if-no-files-found: error
 
@@ -142,10 +138,10 @@ jobs:
       - name: build
         env:
           SPOTI_LINKER_FLAGS: -L${{ github.workspace }}/build/appimage-deps/lib -Wl,--enable-new-dtags,-rpath,\$ORIGIN/../lib
-        run: just release
+        run: just build release
       - name: package AppImage
         run: |
-          appimage="build/spoti-linux-${{ matrix.arch }}-${GITHUB_SHA:0:12}.AppImage"
+          appimage="build/release/spoti-linux-${{ matrix.arch }}.AppImage"
           sh packaging/linux/appimage.sh "$appimage" build/appimage-deps
           ls -lh "$appimage"
           smoke=$(mktemp -d)
@@ -167,7 +163,7 @@ jobs:
           test "$lowest" = "GLIBC_2.39"
       - uses: actions/upload-artifact@v7
         with:
-          path: build/spoti-linux-${{ matrix.arch }}-*.AppImage
+          path: build/release/spoti-linux-${{ matrix.arch }}.AppImage
           archive: false
           if-no-files-found: error
 
@@ -198,13 +194,11 @@ jobs:
           odin test spotify/soloist -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -extra-linker-flags:"-L$(brew --prefix curl)/lib"
           odin test spotify/artwork -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -extra-linker-flags:"-L$(brew --prefix)/lib"
           odin test . -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:ODIN_TEST_NAMES=main.svg_icons_decode_to_white_tint_masks -extra-linker-flags:"-L$(brew --prefix curl)/lib -L$(brew --prefix)/lib"
-      - run: just release
-      - name: bundle
-        run: sh packaging/macos/bundle.sh "build/spoti-macos-arm64-${GITHUB_SHA:0:12}.tar.zst"
+      - run: just bundle
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         with:
-          path: build/spoti-macos-arm64-*.tar.zst
+          path: build/release/spoti-macos-arm64.tar.zst
           archive: false
           if-no-files-found: error
 
@@ -256,12 +250,10 @@ jobs:
           odin test spotify/soloist -linker:msvc -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
           odin test spotify/artwork -linker:msvc -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
           odin test . -linker:msvc -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:ODIN_TEST_NAMES=main.svg_icons_decode_to_white_tint_masks -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
-      - run: just release
-      - name: archive
-        run: sh packaging/windows/bundle.sh "build/spoti-windows-x64-${GITHUB_SHA:0:12}.tar.zst"
+      - run: just bundle
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         with:
-          path: build/spoti-windows-x64-*.tar.zst
+          path: build/release/spoti-windows-x64.tar.zst
           archive: false
           if-no-files-found: error

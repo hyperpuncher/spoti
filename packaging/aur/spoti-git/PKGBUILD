@@ -33,7 +33,7 @@ pkgver() {
 
 build() {
 	cd "$srcdir/spoti"
-	just release
+	just build release
 }
 
 package() {

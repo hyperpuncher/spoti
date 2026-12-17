@@ -37,7 +37,7 @@ is needed on Windows. packaging retains SDL_image's WebP codec DLLs.
 
 ```sh
 just build    # development binary: build/spoti
-just release  # optimized binary with runtime safety checks
+just build release  # optimized binary with runtime safety checks
 just run      # build and start the application
 just fmt
 just check

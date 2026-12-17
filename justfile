@@ -1,37 +1,44 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 set windows-shell := ["bash", "-euc"]
+set script-interpreter := ["bash", "-euo", "pipefail"]
+set lazy
+
 # Git Bash must not rewrite native compiler and linker switches as file paths.
 export MSYS_NO_PATHCONV := "1"
 
+exe := if os() == "windows" { ".exe" } else { "" }
+pkg_arch := if arch() == "x86_64" { "x64" } else if arch() == "aarch64" { "arm64" } else { error("unsupported arch: " + arch()) }
 vet_flags := "-vet -vet-cast -vet-style -vet-semicolon -vet-tabs -vet-atomic-access"
 # Native library paths. macOS uses Homebrew curl for WebSockets; Windows
 # links SDL's dev bundles from build/deps. SPOTI_LINKER_FLAGS overrides these.
-linker_flags := env_var_or_default("SPOTI_LINKER_FLAGS", if os() == "macos" { "-L$(brew --prefix curl)/lib -L$(brew --prefix)/lib" } else if os() == "windows" { "/LIBPATH:build/deps/SDL3-3.4.20/lib/x64 /LIBPATH:build/deps/SDL3_image-3.4.10/lib/x64" } else { "" })
+linker_flags := env("SPOTI_LINKER_FLAGS", if os() == "macos" { "-L$(brew --prefix curl)/lib -L$(brew --prefix)/lib" } else if os() == "windows" { "/LIBPATH:build/deps/SDL3-3.4.20/lib/x64 /LIBPATH:build/deps/SDL3_image-3.4.10/lib/x64" } else { "" })
 curl_flags := if linker_flags == "" { "" } else { '-extra-linker-flags:"' + linker_flags + '"' }
 release_linker_flags := if os() == "linux" { if linker_flags == "" { '-extra-linker-flags:"-s"' } else { '-extra-linker-flags:"' + linker_flags + ' -s"' } } else { curl_flags }
 release_flags := "-o:speed -source-code-locations:filename" + if os() == "linux" { " -no-rpath" } else { "" }
-binary := if os() == "windows" { "build/spoti.exe" } else { "build/spoti" }
+binary := "build/spoti" + exe
 # Dev-only affordances such as the on-screen fps counter. Release builds
 # stay clean unless SPOTI_DEBUG is set in the environment at runtime.
 debug_flags := "-debug -define:SPOTI_DEBUG=true"
 platform_flags := if os() == "windows" { "-linker:msvc -resource:build/app.res" } else if os() == "macos" { "-minimum-os-version:26.0.0" } else { "" }
 project_packages := "main,artwork,credential,diagnostic,http,library,mpris,oauth,session,soloist,track,ui,native_text"
+prepare_windows := if os() == "windows" { "sh scripts/prepare-windows.sh && " } else { "" }
 
 default:
 	@just --list
 
-prepare_windows := if os() == "windows" { "sh scripts/prepare-windows.sh && " } else { "" }
-
+[private]
 _prepare:
 	{{prepare_windows}}sh scripts/build-mpris.sh && sh scripts/build-text.sh
 
-# Fast dev build with default optimization.
-build: _prepare
-	odin build . -out:{{binary}} {{curl_flags}} {{platform_flags}} {{debug_flags}}
+# Build dev or optimized portable release binary (keeps runtime safety checks).
+[arg('profile', pattern='dev|release')]
+build profile="dev": _prepare
+	odin build . -out:{{binary}} {{platform_flags}} {{ if profile == "dev" { curl_flags + " " + debug_flags } else { release_flags + " " + release_linker_flags } }}
 
-# Optimized portable release build. Keep runtime safety checks enabled.
-release: _prepare
-	odin build . -out:{{binary}} {{release_flags}} {{release_linker_flags}} {{platform_flags}}
+# Build the release archive for the host platform.
+bundle: (build "release")
+	mkdir -p build/release
+	sh packaging/{{os()}}/bundle.sh build/release/spoti-{{os()}}-{{pkg_arch}}.tar.zst
 
 dev *args: _prepare
 	odin run . {{curl_flags}} {{platform_flags}} {{debug_flags}} -- {{args}}
@@ -49,11 +56,11 @@ check: _prepare
 # Packages build and run in parallel; output stays per package. Clay and
 # SDL font state are process-global, so the root and ui packages run their
 # own tests on one thread.
+[script]
 test: _prepare
-	#!/usr/bin/env bash
-	set -u
+	set +e
 	packages=(. ui spotify/oauth spotify/session spotify/soloist spotify/library spotify/track spotify/artwork spotify/http diagnostic)
-	if [ "$(uname -s)" = Darwin ]; then packages+=(spotify/credential); fi
+	if [[ {{os()}} == macos ]]; then packages+=(spotify/credential); fi
 	name() { [ "$1" = . ] && echo main || echo "${1//\//_}"; }
 	pids=()
 	for package in "${packages[@]}"; do
