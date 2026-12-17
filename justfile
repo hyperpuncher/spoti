@@ -1,7 +1,6 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 set windows-shell := ["bash", "-euc"]
 set script-interpreter := ["bash", "-euo", "pipefail"]
-set lazy
 
 # Git Bash must not rewrite native compiler and linker switches as file paths.
 export MSYS_NO_PATHCONV := "1"
