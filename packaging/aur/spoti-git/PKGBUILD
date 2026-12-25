@@ -16,8 +16,7 @@ optdepends=('noto-fonts: additional script and symbol coverage'
 provides=("spoti=$pkgver")
 conflicts=('spoti')
 makedepends=('git' 'just' 'odin>=dev_2026_12')
-# The default Odin link cannot consume GCC LTO objects from the C text backend.
-options=('!debug' '!lto')
+options=('!debug')
 source=("spoti::git+$url.git#branch=main")
 sha256sums=('SKIP')
 

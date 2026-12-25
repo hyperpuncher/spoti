@@ -40,15 +40,13 @@ jobs:
               timeout-minutes: 10
               run: |
                   sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-                  sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang just pkg-config libsdl3-dev libsdl3-image-dev libpango1.0-dev libcairo2-dev libcurl4-openssl-dev libsecret-1-dev libsystemd-dev fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+                  sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang just libsdl3-dev libsdl3-image-dev libpango1.0-dev libcairo2-dev libcurl4-openssl-dev libsecret-1-dev libsystemd-dev fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
             - name: setup Odin
               timeout-minutes: 10
               uses: laytan/setup-odin@v2
               with:
                   token: ${{ github.token }}
                   release: ${{ env.ODIN_RELEASE }}
-            - name: build vendor stb
-              run: '"$(odin root)/vendor/stb/src/build_stb.sh"'
             - name: check and test
               run: |
                   just check
@@ -109,9 +107,9 @@ jobs:
               timeout-minutes: 10
               run: |
                   sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-                  pkgs=(clang just pkg-config squashfs-tools desktop-file-utils libpango1.0-dev libcairo2-dev libsecret-1-dev libsystemd-dev fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji)
+                  pkgs=(clang just squashfs-tools desktop-file-utils libpango1.0-dev libcairo2-dev libsecret-1-dev libsystemd-dev fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji)
                   if [ "${{ steps.deps-cache.outputs.cache-hit }}" != "true" ]; then
-                    pkgs+=(cmake ninja-build make perl libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev libegl-dev libgles2-mesa-dev libgl-dev libdrm-dev libgbm-dev libpipewire-0.3-dev libpulse-dev libasound2-dev libdbus-1-dev libudev-dev zlib1g-dev)
+                    pkgs+=(pkg-config cmake ninja-build make perl libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev libegl-dev libgles2-mesa-dev libgl-dev libdrm-dev libgbm-dev libpipewire-0.3-dev libpulse-dev libasound2-dev libdbus-1-dev libudev-dev zlib1g-dev)
                   fi
                   sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends "${pkgs[@]}"
             - name: prepare bundled AppImage dependencies
@@ -124,13 +122,10 @@ jobs:
               with:
                   token: ${{ github.token }}
                   release: ${{ env.ODIN_RELEASE }}
-            - name: build vendor stb
-              run: '"$(odin root)/vendor/stb/src/build_stb.sh"'
             - name: test native text, HTTP, and image codecs
               env:
                   SPOTI_LINKER_FLAGS: -L${{ github.workspace }}/build/appimage-deps/lib -Wl,-rpath,${{ github.workspace }}/build/appimage-deps/lib
               run: |
-                  just _prepare
                   odin test ui -define:ODIN_TEST_THREADS=1 -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
                   odin test spotify/http -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
                   odin test spotify/artwork -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
@@ -176,15 +171,13 @@ jobs:
                   persist-credentials: false
             - name: install Homebrew packages
               timeout-minutes: 10
-              run: brew install just pkg-config sdl3 sdl3_image curl
+              run: brew install just sdl3 sdl3_image curl
             - name: setup Odin
               timeout-minutes: 10
               uses: laytan/setup-odin@v2
               with:
                   token: ${{ github.token }}
                   release: ${{ env.ODIN_RELEASE }}
-            - name: build vendor stb
-              run: '"$(odin root)/vendor/stb/src/build_stb.sh"'
             - name: check and test
               run: |
                   just check
@@ -210,7 +203,6 @@ jobs:
                 shell: bash
         env:
             MSYS_NO_PATHCONV: "1"
-            SPOTI_LINKER_FLAGS: /LIBPATH:build/deps/SDL3/lib/x64 /LIBPATH:build/deps/SDL3_image/lib/x64
         steps:
             - uses: actions/checkout@v7
               with:
@@ -239,17 +231,19 @@ jobs:
             - name: prepare native dependencies
               run: |
                   just _prepare
-                  for directory in build/deps/SDL3/lib/x64 build/deps/SDL3_image/lib/x64 build/deps/SDL3_image/lib/x64/optional; do
-                    cygpath -w "$PWD/$directory" >> "$GITHUB_PATH"
+                  odin_root=$(cygpath -u "$(odin root)")
+                  odin_root=${odin_root%/}
+                  for directory in "$odin_root/vendor/sdl3" "$odin_root/vendor/sdl3/image"; do
+                    cygpath -w "$directory" >> "$GITHUB_PATH"
                   done
             - name: check and test
               run: |
                   just check
-                  odin test ui -linker:msvc -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
+                  odin test ui -linker:msvc -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
                   odin test spotify/http -linker:msvc -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
                   odin test spotify/soloist -linker:msvc -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
-                  odin test spotify/artwork -linker:msvc -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
-                  odin test . -linker:msvc -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:ODIN_TEST_NAMES=main.svg_icons_decode_to_white_tint_masks -extra-linker-flags:"$SPOTI_LINKER_FLAGS"
+                  odin test spotify/artwork -linker:msvc -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+                  odin test . -linker:msvc -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:ODIN_TEST_NAMES=main.svg_icons_decode_to_white_tint_masks
             - run: just bundle
             - uses: actions/upload-artifact@v7
               if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')

@@ -3,7 +3,6 @@
 ## dependencies
 
 install Odin `dev-2026-12a` or newer, `just`, and the platform build tools.
-Linux also needs a C compiler and `pkg-config`.
 the primary Geist fonts are included in `assets/fonts`. on Linux, install
 pango, Fontconfig, Cairo, and the Noto script, symbol, and CJK font packages
 for broad Unicode coverage (on Ubuntu: `fonts-noto-core`, `fonts-noto-cjk`,
@@ -13,10 +12,10 @@ emoji, such as Noto Color Emoji on Linux. see
 
 | library          | Linux          | macOS                          | Windows                       |
 | ---------------- | -------------- | ------------------------------ | ----------------------------- |
-| SDL3             | system package | `brew install sdl3`            | official SDL dev bundle       |
+| SDL3             | system package | `brew install sdl3`            | included with Odin            |
 | text             | pango + Cairo  | system CoreText + CoreGraphics | system DirectWrite + Direct2D |
 | libcurl          | system package | `brew install curl`            | included with Odin            |
-| SDL3_image       | system package | `brew install sdl3_image`      | official SDL dev bundle       |
+| SDL3_image       | system package | `brew install sdl3_image`      | included with Odin            |
 | credential store | libsecret      | system Keychain                | system Credential Manager     |
 | MPRIS            | libsystemd     | not used                       | not used                      |
 
@@ -28,9 +27,7 @@ Tools with MSVC and the Windows SDK. the Visual Studio IDE is not needed.
 start Git Bash from an x64 Visual Studio developer terminal, then run the
 same `just` commands. CI loads that environment once with Microsoft's
 installed setup script, then uses bash for builds, tests, and packaging.
-`scripts/prepare-windows.sh` fetches the pinned SDL3 and SDL3_image dev bundles
-and compiles the icon resource. `scripts/build-text.sh` compiles the native
-text backend on each platform. no vcpkg, MSYS2, SDL_ttf, or fontconfig setup
+`scripts/prepare-windows.sh` compiles the icon resource. no vcpkg, MSYS2, SDL_ttf, or fontconfig setup
 is needed on Windows. packaging retains SDL_image's WebP codec DLLs.
 
 ## build and check
