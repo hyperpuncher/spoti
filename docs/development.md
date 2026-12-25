@@ -70,20 +70,6 @@ odin check . -target:darwin_arm64
 this does not verify macOS linking or runtime behavior. Windows target
 checks require a Windows SDK. verify native builds on their target OS.
 
-## bundled Clay library
-
-the Linux arm64 archive uses Clay revision
-[`e6cc36941ab2af5d81107617039d6f527a1c660b`](https://github.com/nicbarker/clay/tree/e6cc36941ab2af5d81107617039d6f527a1c660b),
-which supplies our existing Odin bindings and platform archives.
-rebuild it on Linux with clang and llvm-ar:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/nicbarker/clay/e6cc36941ab2af5d81107617039d6f527a1c660b/clay.h -o /tmp/spoti-clay.h
-clang -x c -c -DCLAY_IMPLEMENTATION -ffreestanding -static -target aarch64-unknown-linux-gnu -fPIC -O3 /tmp/spoti-clay.h -o /tmp/spoti-clay-linux-arm64.o
-mkdir -p vendor/clay/linux-arm64
-llvm-ar rcsD vendor/clay/linux-arm64/clay.a /tmp/spoti-clay-linux-arm64.o
-```
-
 ## CI
 
 download the `.tar.zst`, `.deb`, or `.AppImage` artifact from a successful
