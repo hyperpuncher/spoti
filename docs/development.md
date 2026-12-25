@@ -2,7 +2,7 @@
 
 ## dependencies
 
-install Odin `dev-2026-12` or newer, `just`, and the platform build tools.
+install Odin `dev-2026-12a` or newer, `just`, and the platform build tools.
 Linux also needs a C compiler and `pkg-config`.
 the primary Geist fonts are included in `assets/fonts`. on Linux, install
 pango, Fontconfig, Cairo, and the Noto script, symbol, and CJK font packages
@@ -11,14 +11,14 @@ for broad Unicode coverage (on Ubuntu: `fonts-noto-core`, `fonts-noto-cjk`,
 emoji, such as Noto Color Emoji on Linux. see
 [font details](../assets/fonts/FONTS.md).
 
-| library | Linux | macOS | Windows |
-| --- | --- | --- | --- |
-| SDL3 | system package | `brew install sdl3` | official SDL dev bundle |
-| text | pango + Cairo | system CoreText + CoreGraphics | system DirectWrite + Direct2D |
-| libcurl | system package | `brew install curl` | included with Odin |
-| SDL3_image | system package | `brew install sdl3_image` | official SDL dev bundle |
-| credential store | libsecret | system Keychain | system Credential Manager |
-| MPRIS | libsystemd | not used | not used |
+| library          | Linux          | macOS                          | Windows                       |
+| ---------------- | -------------- | ------------------------------ | ----------------------------- |
+| SDL3             | system package | `brew install sdl3`            | official SDL dev bundle       |
+| text             | pango + Cairo  | system CoreText + CoreGraphics | system DirectWrite + Direct2D |
+| libcurl          | system package | `brew install curl`            | included with Odin            |
+| SDL3_image       | system package | `brew install sdl3_image`      | official SDL dev bundle       |
+| credential store | libsecret      | system Keychain                | system Credential Manager     |
+| MPRIS            | libsystemd     | not used                       | not used                      |
 
 macOS also needs the Xcode command line tools; packaging the app bundle
 (`packaging/macos/bundle.sh`) requires full Xcode for `actool`.
