@@ -144,12 +144,12 @@ load_app_logo :: proc(state: ^ui.State, textures: ^Textures) {
 	defer delete(pixels)
 	resized := stbi.resize_uint8_srgb(
 		([^]u8)(image.pixels),
-		i64(image.w),
-		i64(image.h),
+		image.w,
+		image.h,
 		i64(image.pitch),
 		raw_data(pixels),
-		i64(size),
-		i64(size),
+		i32(size),
+		i32(size),
 		0,
 		.RGBA,
 	)
