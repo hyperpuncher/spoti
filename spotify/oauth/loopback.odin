@@ -1,9 +1,8 @@
 package oauth
 
 import "core:crypto"
-import "core:fmt"
-import "core:net"
-import "core:strings"
+import http "core:http/server"
+import "core:nbio"
 import "core:sync"
 import "core:time"
 
@@ -13,6 +12,19 @@ Wait_Result :: enum {
 	Denied,
 	Authorized,
 	Cancelled,
+}
+
+@(private)
+Loopback :: struct {
+	server:         http.Server,
+	handlers:       [1]http.Handler,
+	expected_state: string,
+	cancel:         ^bool,
+	deadline:       time.Time,
+	timer:          ^nbio.Operation,
+	code:           string,
+	result:         Wait_Result,
+	done:           bool,
 }
 
 // Browser approval owns the listener and one-use secrets. Grant persistence
@@ -27,9 +39,10 @@ authorize :: proc(
 	result: Token_Result,
 ) {
 	if cancel != nil && sync.atomic_load(cancel) {return {}, .Cancelled, .Network_Error}
-	listener, ready := listen(int(grant.port))
-	if !ready {return {}, .Bind_Failed, .Network_Error}
-	defer net.close(listener)
+	loopback: Loopback
+	if !listen_loopback(&loopback, int(grant.port)) {return {}, .Bind_Failed, .Network_Error}
+	defer http.server_destroy(&loopback.server)
+
 	flow := begin(grant)
 	defer {
 		publish_prompt(kind, "")
@@ -39,78 +52,106 @@ authorize :: proc(
 		delete(flow.url)
 	}
 	publish_prompt(kind, flow.url)
+
 	code: string
-	code, browser = wait_for_code(listener, flow.state, cancel)
+	code, browser = wait_for_code(&loopback, flow.state, cancel)
 	if browser != .Authorized {return}
 	defer {crypto.zero_explicit(raw_data(code), len(code)); delete(code)}
 	tokens, result = exchange_code(code, flow.verifier, grant)
 	return
 }
 
-listen :: proc(port: int = 8898) -> (net.TCP_Socket, bool) {
-	socket, err := net.listen_tcp({address = net.IP4_Address{127, 0, 0, 1}, port = port})
-	if err != nil {return {}, false}
-	if net.set_blocking(socket, false) != nil {
-		net.close(socket)
-		return {}, false
-	}
-	return socket, true
+@(private)
+listen_loopback :: proc(loopback: ^Loopback, port: int) -> bool {
+	loopback.handlers = {http.handler(loopback, handle_callback)}
+	loopback.server = http.server_make(
+		{
+			address = http.IP4_Loopback,
+			port = port,
+			thread_count = 1,
+			handlers = loopback.handlers[:],
+		},
+	)
+	return http.listen(&loopback.server) == nil
 }
 
-// Only localhost is bound. Bounded HTTP reads, a receive timeout and a
-// ten-minute accept deadline keep abandoned or hostile redirects from hanging
-// sign-in indefinitely. Call after listen() and after showing the browser URL.
+// Only localhost is bound. core:http/server enforces request size and phase
+// timeouts, while a ten-minute deadline and cancel check keep abandoned or
+// hostile redirects from hanging sign-in indefinitely.
+@(private)
 wait_for_code :: proc(
-	listener: net.TCP_Socket,
+	loopback: ^Loopback,
 	state: string,
 	cancel: ^bool = nil,
+	timeout := time.Duration(10 * time.Minute),
 ) -> (
 	code: string,
 	result: Wait_Result,
 ) {
-	started := time.now()
-	for time.since(started) < time.Duration(10 * time.Minute) {
-		if cancel != nil && sync.atomic_load(cancel) {return "", .Cancelled}
-		client, _, err := net.accept_tcp(listener)
-		if err == .Would_Block {
-			time.sleep(time.Duration(50 * time.Millisecond))
-			continue
-		}
-		if err != nil {return "", .Bind_Failed}
-		_ = net.set_option(client, .Receive_Timeout, time.Duration(3 * time.Second))
-		buffer: [4096]u8
-		used := 0
-		line: string
-		for used < len(buffer) {
-			n, read_err := net.recv_tcp(client, buffer[used:])
-			if read_err != nil || n == 0 {break}
-			used += n
-			end := strings.index_byte(string(buffer[:used]), '\n')
-			if end != -1 {line = strings.trim_right(string(buffer[:end]), "\r"); break}
-		}
-		found, outcome := parse_callback(line, state)
-		body := "Sign-in was not accepted. Return to spoti."
-		if outcome == .Authorized {body = "Sign-in complete. Return to spoti."}
-		response := fmt.tprintf(
-			"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s",
-			len(body),
-			body,
-		)
-		written := 0
-		for written < len(response) {
-			n, send_err := net.send_tcp(client, transmute([]u8)response[written:])
-			if send_err != nil || n == 0 {break}
-			written += n
-		}
-		net.close(client)
-		free_all(context.temp_allocator)
-		switch outcome {
-		case .Authorized:
-			return found, .Authorized
-		case .Denied:
-			return "", .Denied
-		case .Rejected, .Ignored: // wait for a valid redirect
-		}
+	if cancel != nil && sync.atomic_load(cancel) {return "", .Cancelled}
+	loopback.expected_state = state
+	loopback.cancel = cancel
+	loopback.deadline = time.time_add(time.now(), timeout)
+	loopback.result = .Timed_Out
+	loopback.timer = nbio.timeout_poly(50 * time.Millisecond, loopback, on_poll)
+	defer if loopback.timer != nil {
+		nbio.remove(loopback.timer)
+		loopback.timer = nil
 	}
-	return "", .Timed_Out
+	_ = http.serve(&loopback.server)
+	return loopback.code, loopback.result
+}
+
+@(private = "file")
+finish :: proc(loopback: ^Loopback, result: Wait_Result, code := "") {
+	loopback.done = true
+	loopback.result = result
+	loopback.code = code
+	if loopback.timer != nil {
+		nbio.remove(loopback.timer)
+		loopback.timer = nil
+	}
+	http.shutdown(&loopback.server)
+}
+
+@(private = "file")
+on_poll :: proc(_: ^nbio.Operation, loopback: ^Loopback) {
+	loopback.timer = nil
+	if loopback.done {return}
+	if loopback.cancel != nil && sync.atomic_load(loopback.cancel) {
+		finish(loopback, .Cancelled)
+		return
+	}
+	if time.diff(time.now(), loopback.deadline) <= 0 {
+		finish(loopback, .Timed_Out)
+		return
+	}
+	loopback.timer = nbio.timeout_poly(50 * time.Millisecond, loopback, on_poll)
+}
+
+@(private = "file")
+handle_callback :: proc(user_data: rawptr, ctx: ^http.Ctx) {
+	loopback := (^Loopback)(user_data)
+	found: string
+	outcome: Callback = .Ignored
+	if ctx.req.line.method == .Get {
+		found, outcome = parse_callback(ctx.req.line.target, loopback.expected_state)
+	}
+	body := "Sign-in was not accepted. Return to spoti."
+	if outcome == .Authorized {body = "Sign-in complete. Return to spoti."}
+	_ = http.headers_set(&ctx.res.headers, .Cache_Control, "no-store")
+	_ = http.headers_set(&ctx.res.headers, .Connection, "close")
+	http.respond_plain(ctx, body)
+
+	if loopback.done {
+		delete(found)
+		return
+	}
+	switch outcome {
+	case .Authorized:
+		finish(loopback, .Authorized, found)
+	case .Denied:
+		finish(loopback, .Denied)
+	case .Rejected, .Ignored:
+	}
 }

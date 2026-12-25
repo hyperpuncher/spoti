@@ -1,7 +1,10 @@
 package oauth
 
+import http "core:http/server"
+import "core:net"
 import "core:strings"
 import "core:testing"
+import "core:thread"
 import "core:time"
 
 @(test)
@@ -89,7 +92,8 @@ token_requires_streaming_scope_and_successful_response :: proc(t: ^testing.T) {
 @(test)
 waiting_for_browser_can_be_cancelled :: proc(t: ^testing.T) {
 	cancel := true
-	_, result := wait_for_code({}, "state", &cancel)
+	loopback: Loopback
+	_, result := wait_for_code(&loopback, "state", &cancel)
 	testing.expect(t, result == .Cancelled)
 	// A cancelled interactive flow must not bind a port or publish a URL.
 	for grant in ([]Grant{PLAYBACK_GRANT, web_grant("test-client")}) {
@@ -102,25 +106,67 @@ waiting_for_browser_can_be_cancelled :: proc(t: ^testing.T) {
 
 @(test)
 callback_rejects_forgery_and_accepts_authorization :: proc(t: ^testing.T) {
-	code, status := parse_callback("GET /login?state=correct&code=one%2Btwo HTTP/1.1", "correct")
+	code, status := parse_callback("/login?state=correct&code=one%2Btwo", "correct")
 	defer delete(code)
 	testing.expect(t, status == .Authorized && code == "one+two")
-	_, status = parse_callback("GET /login?state=wrong&code=secret HTTP/1.1", "correct")
+	_, status = parse_callback("/login?state=wrong&code=secret", "correct")
 	testing.expect(t, status == .Rejected)
-	_, status = parse_callback(
-		"GET /login?state=correct&state=correct&code=secret HTTP/1.1",
-		"correct",
-	)
+	_, status = parse_callback("/login?state=correct&state=correct&code=secret", "correct")
 	testing.expect(t, status == .Rejected)
-	_, status = parse_callback(
-		"GET /login?state=correct&code=secret&code=secret HTTP/1.1",
-		"correct",
-	)
+	_, status = parse_callback("/login?state=correct&code=secret&code=secret", "correct")
 	testing.expect(t, status == .Rejected)
-	_, status = parse_callback("GET /login?state=correct&error=access_denied HTTP/1.1", "correct")
+	_, status = parse_callback("/login?state=correct&error=access_denied", "correct")
 	testing.expect(t, status == .Denied)
-	_, status = parse_callback("GET /favicon.ico HTTP/1.1", "correct")
+	_, status = parse_callback("/favicon.ico", "correct")
 	testing.expect(t, status == .Ignored)
-	_, status = parse_callback("GET /login?state=correct&code=%zz HTTP/1.1", "correct")
+	_, status = parse_callback("/login?state=correct&code=%zz", "correct")
 	testing.expect(t, status == .Rejected)
+}
+
+@(test)
+loopback_server_accepts_callback_over_http :: proc(t: ^testing.T) {
+	loopback: Loopback
+	testing.expect(t, listen_loopback(&loopback, http.OS_ASSIGNED_PORT))
+	defer http.server_destroy(&loopback.server)
+
+	Client :: struct {
+		port: int,
+		buf:  [1024]u8,
+		n:    int,
+	}
+	client := Client {
+		port = loopback.server.endpoint.port,
+	}
+	client_thread := thread.create_and_start_with_poly_data(&client, proc(c: ^Client) {
+		send_req :: proc(port: int, req: string, out: []u8) -> int {
+			sock, err := net.dial_tcp({address = net.IP4_Address{127, 0, 0, 1}, port = port})
+			if err != nil {return 0}
+			defer net.close(sock)
+			_, _ = net.send_tcp(sock, transmute([]u8)req)
+			n, _ := net.recv_tcp(sock, out)
+			return n
+		}
+		ignored: [512]u8
+		_ = send_req(
+			c.port,
+			"GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+			ignored[:],
+		)
+		c.n = send_req(
+			c.port,
+			"GET /login?state=expected&code=one%2Btwo HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+			c.buf[:],
+		)
+	})
+
+	code, result := wait_for_code(&loopback, "expected", nil, 5 * time.Second)
+	defer delete(code)
+	thread.destroy(client_thread)
+
+	response := string(client.buf[:client.n])
+	testing.expect_value(t, result, Wait_Result.Authorized)
+	testing.expect_value(t, code, "one+two")
+	testing.expect(t, strings.contains(response, "200 OK"))
+	testing.expect(t, strings.contains(response, "Cache-Control: no-store"))
+	testing.expect(t, strings.contains(response, "Sign-in complete. Return to spoti."))
 }

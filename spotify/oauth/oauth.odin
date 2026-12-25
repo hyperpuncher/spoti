@@ -122,12 +122,7 @@ Callback :: enum {
 
 // Only accept the one localhost redirect with an exact random state. Other
 // browser requests (including favicon and old redirects) can be ignored.
-parse_callback :: proc(request_line, expected_state: string) -> (code: string, result: Callback) {
-	if !strings.has_prefix(request_line, "GET ") {return "", .Ignored}
-	rest := request_line[4:]
-	space := strings.index_byte(rest, ' ')
-	if space == -1 {return "", .Ignored}
-	target := rest[:space]
+parse_callback :: proc(target, expected_state: string) -> (code: string, result: Callback) {
 	if !strings.has_prefix(target, "/login?") {return "", .Ignored}
 	query := target[len("/login?"):]
 	seen_state, seen_code, denied := false, false, false
