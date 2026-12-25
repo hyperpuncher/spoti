@@ -16,8 +16,7 @@
 
 - Odin language: `~/docs/odin-lang.org/content/docs/{overview,faq,demo,testing}.md`
 - Odin core APIs and examples: `~/docs/Odin/core/`, `~/docs/odin-examples/`
-- Clay overview and API: `~/docs/clay/README.md`
-- Clay Odin binding: `~/docs/clay/bindings/odin/`
+- Clay layout engine: `vendor/clay/`
 - Clay SDL3 renderer reference: `~/docs/clay/renderers/SDL3/clay_renderer_SDL3.c`
 - SDL3 API: `~/docs/sdlwiki/SDL3/`
 - pango: `~/docs/pango/`
