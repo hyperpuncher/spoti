@@ -1,5 +1,5 @@
-// Minimal protobuf wire codec and extended-metadata helpers for private
-// Spotify rootlist, playlist, and artist metadata reads.
+// Minimal protobuf wire codec and extended-metadata helpers for
+// Spotify playlist4 and track metadata reads.
 package library
 
 import varint "core:encoding/varint"
@@ -82,11 +82,6 @@ put_varint :: proc(out: ^[dynamic]u8, value: u64) {
 	append(out, ..bytes[:count])
 }
 
-put_number :: proc(out: ^[dynamic]u8, field: u64, value: u64) {
-	put_varint(out, field << 3)
-	put_varint(out, value)
-}
-
 put_bytes :: proc(out: ^[dynamic]u8, field: u64, value: []u8) {
 	put_varint(out, field << 3 | 2)
 	put_varint(out, u64(len(value)))
@@ -98,51 +93,6 @@ extension_status :: proc(message: []u8) -> (code: u64, ok: bool) {
 	if !valid {return}
 	code, _, ok = get_number(header, 1)
 	return
-}
-
-extension_message :: proc(
-	body: []u8,
-	kind: u64,
-	unavailable: ^bool = nil,
-) -> (
-	message: []u8,
-	found, valid: bool,
-) {
-	if unavailable != nil {unavailable^ = false}
-	pos := 0
-	for pos < len(body) {
-		field, wire, array, _, array_valid := next_field(body, &pos)
-		if !array_valid {return nil, false, false}
-		if field != 2 {continue}
-		if wire != 2 {return nil, false, false}
-		array_kind, _, kind_valid := get_number(array, 2)
-		if !kind_valid {return nil, false, false}
-		if array_kind != kind {continue}
-		provider, provider_valid := extension_status(array)
-		if !provider_valid || provider != 0 && provider != 200 {return nil, false, false}
-		cursor := 0
-		for cursor < len(array) {
-			entity_field, entity_wire, entity, _, entity_valid := next_field(array, &cursor)
-			if !entity_valid {return nil, false, false}
-			if entity_field != 3 {continue}
-			if entity_wire != 2 {return nil, false, false}
-			code, status_valid := extension_status(entity)
-			if !status_valid {return nil, false, false}
-			if code == 404 || code == 451 {
-				if unavailable != nil {unavailable^ = true}
-				return nil, false, true
-			}
-			if code != 0 && code != 200 {return nil, false, false}
-			any, has_data, data_valid := get_bytes(entity, 3)
-			if !data_valid {return nil, false, false}
-			if !has_data {return nil, false, true}
-			payload, has_payload, payload_valid := get_bytes(any, 2)
-			if !payload_valid {return nil, false, false}
-			if !has_payload {return nil, false, true}
-			return payload, true, true
-		}
-	}
-	return nil, false, true
 }
 
 track_unavailable_everywhere :: proc(message: []u8) -> bool {

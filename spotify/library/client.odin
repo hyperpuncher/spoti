@@ -453,25 +453,6 @@ handle :: proc(
 			)
 		}
 		detail := &result.detail
-		if result.ok && request.source == .Playlist && detail.rows_error == 403 {
-			if allocator, arena_ok := init_arena(&detail.arena); arena_ok {
-				rows, total, next, more, status, ok := read_session_playlist(
-					client,
-					streaming,
-					request.id,
-					0,
-					allocator,
-					reuse,
-				)
-				if ok {
-					detail.rows, detail.total, detail.next_offset, detail.has_more =
-						rows, total, next, more
-					detail.rows_error = 0
-				} else {
-					detail.rows_error = status != 0 ? status : -1
-				}
-			}
-		}
 		if result.ok {
 			if request.source == .Artist {read_artist_overview(client, streaming, detail, reuse)}
 			if request.source == .Album {
@@ -575,20 +556,8 @@ handle :: proc(
 					request.id,
 					request.offset,
 					allocator,
-					"",
 					reuse,
 					refresh = request.refresh,
-				)
-		}
-		if request.source == .Playlist && !result.ok && result.status == 403 {
-			result.rows, result.total, result.next_offset, result.has_more, result.status, result.ok =
-				read_session_playlist(
-					client,
-					streaming,
-					request.id,
-					request.offset,
-					allocator,
-					reuse,
 				)
 		}
 		if result.ok && request.source == .Album {

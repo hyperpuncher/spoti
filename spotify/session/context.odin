@@ -7,8 +7,8 @@ import "core:net"
 import "core:strings"
 
 Context_Track :: struct {
-	uri, uid: string,
-	gid:      string, // protobuf JSON encodes raw IDs as base64
+	uri: string,
+	gid: string, // protobuf JSON encodes raw IDs as base64
 }
 
 Context_Page :: struct {
@@ -16,45 +16,20 @@ Context_Page :: struct {
 }
 
 Playback_Context :: struct {
-	uri:   string,
 	pages: []Context_Page,
 }
 
 // Validate server-supplied hm://lexicon-session-provider/ URLs used to identify dynamic playlists.
-lexicon_endpoint :: proc(hm_url: string) -> (endpoint: string, ok: bool) {
-	if len(hm_url) > 512 || !strings.has_prefix(hm_url, "hm://lexicon-session-provider/") {return}
-	rest := hm_url[len("hm:/"):]
-	if strings.contains(rest, "..") {return}
-	for ch in transmute([]u8)rest {
-		if ch <= 0x20 || ch >= 0x7f || ch == '#' || ch == '@' {return}
-	}
-	return rest, true
-}
+LEXICON_PREFIX :: "hm://lexicon-session-provider/"
 
-@(private)
-fetch_context_json :: proc(
-	$T: typeid,
-	access, endpoint: string,
-	cancel: ^bool,
-	reuse: rawptr,
-	accept: string = "",
-) -> (
-	value: T,
-	status: int,
-	ok: bool,
-) {
-	address := fmt.tprintf("https://spclient.wg.spotify.com%s", endpoint)
-	body, code, fetched := http.get(
-		address,
-		{bearer = access, accept = accept, cancel = cancel, limit = 1024 * 1024},
-		reuse,
-	)
-	defer delete(body)
-	if !fetched || code != 200 {return {}, code, false}
-	if json.unmarshal(body[:], &value, allocator = context.temp_allocator) != nil {
-		return {}, -1, false
+valid_lexicon_url :: proc(hm_url: string) -> bool {
+	if len(hm_url) > 512 || !strings.has_prefix(hm_url, LEXICON_PREFIX) {return false}
+	rest := hm_url[len(LEXICON_PREFIX):]
+	if strings.contains(rest, "..") {return false}
+	for ch in transmute([]u8)rest {
+		if ch <= 0x20 || ch >= 0x7f || ch == '#' || ch == '@' {return false}
 	}
-	return value, code, true
+	return true
 }
 
 // The returned strings and rows belong to the caller's temporary allocator.
@@ -68,6 +43,16 @@ fetch_context :: proc(
 	ok: bool,
 ) {
 	encoded := net.percent_encode(uri, context.temp_allocator)
-	endpoint := fmt.tprintf("/context-resolve/v1/%s", encoded)
-	return fetch_context_json(Playback_Context, access, endpoint, cancel, reuse)
+	address := fmt.tprintf("https://spclient.wg.spotify.com/context-resolve/v1/%s", encoded)
+	body, code, fetched := http.get(
+		address,
+		{bearer = access, cancel = cancel, limit = 1024 * 1024},
+		reuse,
+	)
+	defer delete(body)
+	if !fetched || code != 200 {return {}, code, false}
+	if json.unmarshal(body[:], &ctx, allocator = context.temp_allocator) != nil {
+		return {}, -1, false
+	}
+	return ctx, code, true
 }

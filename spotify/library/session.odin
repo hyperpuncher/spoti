@@ -3,7 +3,6 @@ package library
 
 import oauth "../oauth"
 import session "../session"
-import "base:runtime"
 import "core:encoding/json"
 import "core:sync"
 
@@ -88,11 +87,7 @@ read_artist_overview :: proc(
 	reuse: rawptr = nil,
 ) {
 	if !authorize_session(client, tokens, interactive = false) {return}
-	if fetch_artist_overview(tokens.access, detail, "", reuse, &client.cancel) {return}
-	allocator, arena_ok := init_arena(&detail.arena)
-	if !arena_ok {return}
-	rows, _, ok := fetch_artist_top_tracks(tokens.access, detail.id, allocator, reuse)
-	if ok {detail.rows = rows}
+	_ = fetch_artist_overview(tokens.access, detail, "", reuse, &client.cancel)
 }
 
 read_album_counts :: proc(
@@ -115,39 +110,4 @@ read_album_counts :: proc(
 		&client.cancel,
 		cache_only = access == "",
 	)
-}
-
-// Called only after the official playlist-items endpoint returns 403. Renew
-// once on 401; other errors remain visible rather than triggering more logins.
-read_session_playlist :: proc(
-	client: ^Client,
-	tokens: ^oauth.Tokens,
-	id: string,
-	offset: int,
-	allocator: runtime.Allocator,
-	reuse: rawptr = nil,
-) -> (
-	rows: [dynamic]Track_Row,
-	total, next_offset: int,
-	has_more: bool,
-	status: int,
-	ok: bool,
-) {
-	if !authorize_session(client, tokens) {return nil, 0, 0, false, PLAYLIST_AUTH_REQUIRED, false}
-	rows, total, next_offset, has_more, status, ok = fetch_playlist_rows(
-		tokens.access,
-		id,
-		offset,
-		allocator,
-		reuse,
-	)
-	if status == 401 && !sync.atomic_load(&client.cancel) {
-		if !authorize_session(
-			client,
-			tokens,
-			true,
-		) {return nil, 0, 0, false, PLAYLIST_AUTH_REQUIRED, false}
-		return fetch_playlist_rows(tokens.access, id, offset, allocator, reuse)
-	}
-	return
 }

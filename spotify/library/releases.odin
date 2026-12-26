@@ -13,7 +13,7 @@ import "core:time"
 RELEASE_PAGE_SIZE :: 50
 RELEASE_INVALID_RESPONSE :: -4
 // Verified with the streaming grant. Spotify can replace this query hash.
-RELEASE_FEED_HASH :: "3b53dede3c6054e8b7c962dd280eb6761c5d1c82b06b039f4110d76a62b4966b"
+RELEASE_FEED_HASH :: "d889c8c936ab192af8ced595427f5ba2acdf63478fdc0a181c8d477f8322630e"
 
 New_Release :: struct {
 	entry:        Entry,

@@ -18,7 +18,6 @@ playlist_add_fetch :: proc(
 	id: string,
 	offset: int,
 	allocator: runtime.Allocator,
-	session_access: string = "",
 	reuse: rawptr = nil,
 	cache_only: bool = false,
 	refresh: bool = false,

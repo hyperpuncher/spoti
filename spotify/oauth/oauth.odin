@@ -36,7 +36,7 @@ web_grant :: proc(client_id: string) -> Grant {
 		client_id,
 		WEB_REDIRECT_URI,
 		8989,
-		"playlist-read-private playlist-read-collaborative user-library-read user-follow-read user-library-modify user-follow-modify playlist-modify-public playlist-modify-private user-read-private user-read-email user-read-playback-state user-modify-playback-state",
+		"playlist-read-private playlist-read-collaborative user-library-read user-follow-read user-library-modify user-follow-modify playlist-modify-public playlist-modify-private user-read-private user-read-playback-state user-modify-playback-state",
 		"user-modify-playback-state",
 	}
 }

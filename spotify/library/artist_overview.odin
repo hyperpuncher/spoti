@@ -1,5 +1,4 @@
-// Artist banners, listeners and Popular rows from one verified streaming query.
-// The native ARTIST_V4 reader remains the fallback if this private query changes.
+// Artist banners, listeners and Popular rows from Pathfinder queryArtistOverview.
 package library
 
 import http "../http"
@@ -9,6 +8,8 @@ import "core:strconv"
 import "core:strings"
 
 ARTIST_OVERVIEW_HASH :: "35648a112beb1794e39ab931365f6ae4a8d45e65396d641eeda94e4003d41497"
+TOP_TRACKS_MAX :: 10
+ARTIST_METADATA_LIMIT :: 2 * 1024 * 1024
 
 Artist_Overview_Track :: struct {
 	uri, name:      string,

@@ -532,7 +532,7 @@ playlist_attributes :: proc(body: []u8) -> (ref: Playlist_Ref, ok: bool) {
 			   strings.has_prefix(string(value), "https://") {
 				ref.banner = string(value)
 			} else if string(key) == "lexicon_context_url" {
-				if _, allowed := session.lexicon_endpoint(string(value)); allowed {
+				if session.valid_lexicon_url(string(value)) {
 					ref.context_url = string(value)
 				}
 			}

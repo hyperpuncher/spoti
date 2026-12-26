@@ -43,7 +43,7 @@ web_grant_is_separate_and_write_capable :: proc(t: ^testing.T) {
 		t,
 		strings.contains(flow.url, "redirect_uri=http%3A%2F%2F127.0.0.1%3A8989%2Flogin"),
 	)
-	for scope in ([]string{"user-library-read", "user-library-modify", "user-follow-modify", "playlist-modify-public", "playlist-modify-private", "user-read-private", "user-read-email", "user-read-playback-state", "user-modify-playback-state"}) {
+	for scope in ([]string{"user-library-read", "user-library-modify", "user-follow-modify", "playlist-modify-public", "playlist-modify-private", "user-read-private", "user-read-playback-state", "user-modify-playback-state"}) {
 		testing.expect(t, strings.contains(flow.url, scope), scope)
 	}
 	testing.expect_value(t, grant.required_scope, "user-modify-playback-state")

@@ -146,10 +146,6 @@ clone_queue :: proc(items: []Track_Info, allocator := context.allocator) -> [dyn
 }
 
 // Live interpolated playback position in milliseconds.
-current_position_ms :: proc(s: Playback_State) -> int {
-	return current_position_ms_at(s, time.to_unix_nanoseconds(time.now()) / 1_000_000)
-}
-
 current_position_ms_at :: proc(s: Playback_State, now_ms: i64) -> int {
 	pos := max(0, s.position_ms)
 	if s.active && s.playing && s.speed > 0 && s.timestamp_ms > 0 && now_ms > s.timestamp_ms {

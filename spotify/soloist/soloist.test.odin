@@ -198,7 +198,7 @@ playback_changed_freezes_position_on_pause_and_reanchors_on_resume :: proc(t: ^t
 	kind, ok := apply_ws_message(transmute([]u8)pause_json, &state, &queue)
 	testing.expect(t, ok && kind == .Playback_Changed && !state.playing)
 	testing.expect(t, state.position_ms >= 34_500 && state.position_ms <= 36_000)
-	paused_pos := current_position_ms(state)
+	paused_pos := current_position_ms_at(state, time.to_unix_nanoseconds(time.now()) / 1_000_000)
 	testing.expect_value(t, paused_pos, state.position_ms)
 
 	// Simulate pausing for 10 seconds before resuming: resume must not jump ahead.
@@ -206,7 +206,7 @@ playback_changed_freezes_position_on_pause_and_reanchors_on_resume :: proc(t: ^t
 	play_json := `{"type":"playback_changed","status":"playing"}`
 	kind, ok = apply_ws_message(transmute([]u8)play_json, &state, &queue)
 	testing.expect(t, ok && kind == .Playback_Changed && state.playing)
-	resumed_pos := current_position_ms(state)
+	resumed_pos := current_position_ms_at(state, time.to_unix_nanoseconds(time.now()) / 1_000_000)
 	testing.expect(t, resumed_pos >= paused_pos && resumed_pos <= paused_pos + 500)
 }
 

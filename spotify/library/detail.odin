@@ -390,7 +390,6 @@ fetch_detail :: proc(
 	access: string,
 	source: Source,
 	id: string,
-	session_access: string = "",
 	reuse: rawptr = nil,
 	cache_only: bool = false,
 	refresh: bool = false,
@@ -535,7 +534,6 @@ fetch_detail :: proc(
 		id,
 		0,
 		allocator,
-		session_access,
 		reuse,
 		cache_only,
 		refresh,
@@ -597,7 +595,6 @@ fetch_track_page :: proc(
 	id: string,
 	offset: int,
 	allocator: runtime.Allocator,
-	session_access: string = "",
 	reuse: rawptr = nil,
 	cache_only: bool = false,
 	refresh: bool = false,
@@ -621,9 +618,6 @@ fetch_track_page :: proc(
 		refresh,
 	)
 	defer delete(body)
-	if fetched && source == .Playlist && body_status == 403 && session_access != "" {
-		return fetch_playlist_rows(session_access, id, offset, allocator, reuse, refresh)
-	}
 	if !fetched || body_status != 200 {return nil, 0, 0, false, body_status, false}
 	switch source {
 	case .Album:

@@ -3,6 +3,12 @@ package library
 import "core:mem/virtual"
 import "core:testing"
 
+@(private = "file")
+put_number :: proc(out: ^[dynamic]u8, field: u64, value: u64) {
+	put_varint(out, field << 3)
+	put_varint(out, value)
+}
+
 @(test)
 internal_playlist_window_checks_position_and_completeness :: proc(t: ^testing.T) {
 	uri := "spotify:track:0000000000000000000000"
