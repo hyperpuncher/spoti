@@ -609,12 +609,14 @@ run_session :: proc(
 			kind: Message_Kind
 			parsed: bool
 			was_logged_in := false
+			was_active := false
 			now_logged_in := false
 			now_playing := false
 			err_msg := ""
 			{
 				sync.guard(&c.mutex)
 				was_logged_in = c.state.logged_in
+				was_active = c.state.active
 				kind, parsed = apply_ws_message(body, &c.state, &c.queue, &c.previous, &err_msg)
 				if parsed {
 					now_logged_in = c.state.logged_in
@@ -654,9 +656,14 @@ run_session :: proc(
 				}
 				if kind == .Track_Changed {_ = send_get_queue(&ws, &c.stop_flag)}
 				notify_ui(c)
+			case .Device_Changed:
+				if !was_active && is_active {
+					_ = send_simple(&ws, "get_state", &c.stop_flag)
+					_ = send_get_queue(&ws, &c.stop_flag)
+				}
+				notify_ui(c)
 			case .Playback_Changed,
 			     .Volume_Changed,
-			     .Device_Changed,
 			     .Context_Changed,
 			     .Options_Changed,
 			     .Position_Sync,

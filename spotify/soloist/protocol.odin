@@ -152,7 +152,7 @@ current_position_ms :: proc(s: Playback_State) -> int {
 
 current_position_ms_at :: proc(s: Playback_State, now_ms: i64) -> int {
 	pos := max(0, s.position_ms)
-	if s.playing && s.speed > 0 && s.timestamp_ms > 0 && now_ms > s.timestamp_ms {
+	if s.active && s.playing && s.speed > 0 && s.timestamp_ms > 0 && now_ms > s.timestamp_ms {
 		elapsed := f64(now_ms - s.timestamp_ms) * clamp(s.speed, 0.0, 4.0)
 		pos += int(elapsed)
 	}
@@ -374,13 +374,12 @@ apply_ws_message :: proc(
 	case "auth_state":
 		state.logged_in = wire.logged_in
 		state.active = wire.is_active
-		if !state.active {state.playing, state.buffering = false, false}
 		return .Auth_State, true
 	case "playback_state":
 		state.logged_in = true
 		state.active = wire.is_active
-		state.playing = wire.is_active && wire.status == "playing"
-		state.buffering = wire.is_active && wire.status == "buffering"
+		state.playing = wire.status == "playing"
+		state.buffering = wire.status == "buffering"
 		if vol := parse_volume(wire.volume); vol >= 0 {state.volume = vol}
 		state.position_ms = max(0, wire.position.position_ms)
 		state.timestamp_ms = wire.position.timestamp_ms
@@ -397,7 +396,7 @@ apply_ws_message :: proc(
 		return .Track_Changed, true
 	case "playback_changed":
 		was_playing := state.playing
-		now_playing := state.active && wire.status == "playing"
+		now_playing := wire.status == "playing"
 		if wire.position.timestamp_ms > 0 {
 			state.position_ms = max(0, wire.position.position_ms)
 			state.timestamp_ms = wire.position.timestamp_ms
@@ -413,20 +412,18 @@ apply_ws_message :: proc(
 			}
 		}
 		state.playing = now_playing
-		state.buffering = state.active && wire.status == "buffering"
+		state.buffering = wire.status == "buffering"
 		return .Playback_Changed, true
 	case "volume_changed":
 		if vol := parse_volume(wire.volume); vol >= 0 {state.volume = vol}
 		return .Volume_Changed, true
 	case "device_changed":
-		state.active = wire.is_active
-		if !state.active && state.playing {
+		if state.active != wire.is_active && state.playing {
 			now_ms := time.to_unix_nanoseconds(time.now()) / 1_000_000
-			state.position_ms = current_position_ms_at(state^, now_ms)
+			if state.active {state.position_ms = current_position_ms_at(state^, now_ms)}
 			state.timestamp_ms = now_ms
-			state.playing = false
 		}
-		if !state.active {state.buffering = false}
+		state.active = wire.is_active
 		return .Device_Changed, true
 	case "context_changed":
 		replace_str(&state.context_uri, wire.ctx.uri, allocator)

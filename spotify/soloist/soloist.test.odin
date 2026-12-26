@@ -251,3 +251,32 @@ daemon_lock_is_exclusive_and_clean_exit_does_not_mark_build_bad :: proc(t: ^test
 	testing.expect(t, trial_clear_bad(&trial))
 	testing.expect(t, !trial_is_bad(trial, b.digest) && len(trial.bad) == 0)
 }
+
+@(test)
+device_changed_preserves_live_playing_status_across_handoff :: proc(t: ^testing.T) {
+	now_ms := time.to_unix_nanoseconds(time.now()) / 1_000_000
+	state := Playback_State {
+		logged_in = true,
+		active = true,
+		playing = true,
+		position_ms = 20_000,
+		timestamp_ms = now_ms - 2_000,
+		speed = 1,
+		track = {uri = strings.clone("spotify:track:t1"), duration_ms = 200_000},
+	}
+	queue: [dynamic]Track_Info
+	defer free_playback_state(&state)
+	defer free_queue(&queue)
+
+	// Switching away freezes position while inactive without wiping live playing status.
+	deact := `{"type":"device_changed","is_active":false}`
+	kind, ok := apply_ws_message(transmute([]u8)deact, &state, &queue)
+	testing.expect(t, ok && kind == .Device_Changed && !state.active && state.playing)
+	pos_away := current_position_ms_at(state, now_ms + 5_000)
+	testing.expect_value(t, pos_away, state.position_ms)
+
+	// Switching back to spoti keeps playing=true immediately even before get_state returns.
+	react := `{"type":"device_changed","is_active":true}`
+	kind, ok = apply_ws_message(transmute([]u8)react, &state, &queue)
+	testing.expect(t, ok && kind == .Device_Changed && state.active && state.playing)
+}
