@@ -97,6 +97,7 @@ Detail :: struct {
 	rows_version:      u64, // bumped on page merges so an active queue syncs new rows
 	albums:            Release_Group,
 	singles:           Release_Group,
+	compilations:      Release_Group,
 	next_offset:       int,
 	has_more:          bool,
 	rows_error:        int,
@@ -119,10 +120,53 @@ Release_Group :: struct {
 Album_Group :: enum {
 	Album,
 	Single,
+	Compilation,
+}
+
+ALBUM_GROUP_PARAMS := [Album_Group]string {
+	.Album       = "album",
+	.Single      = "single",
+	.Compilation = "compilation",
 }
 
 album_group_param :: proc(group: Album_Group) -> string {
-	return group == .Single ? "single" : "album"
+	return ALBUM_GROUP_PARAMS[group]
+}
+
+detail_release_group :: proc(detail: ^Detail, group: Album_Group) -> ^Release_Group {
+	switch group {
+	case .Album:
+		return &detail.albums
+	case .Single:
+		return &detail.singles
+	case .Compilation:
+		return &detail.compilations
+	}
+	return &detail.albums
+}
+
+detail_has_discography :: proc(detail: Detail) -> bool {
+	return(
+		len(detail.albums.items) > 0 ||
+		len(detail.singles.items) > 0 ||
+		len(detail.compilations.items) > 0 \
+	)
+}
+
+detail_discography_error :: proc(detail: Detail) -> bool {
+	return detail.albums.error != 0 || detail.singles.error != 0 || detail.compilations.error != 0
+}
+
+sync_artist_totals :: proc(detail: ^Detail) {
+	total := 0
+	has_more := false
+	for group in Album_Group {
+		section := detail_release_group(detail, group)
+		total += section.total
+		if section.has_more {has_more = true}
+	}
+	detail.total = total
+	detail.has_more = has_more
 }
 
 DETAIL_PAGE_SIZE :: PLAYLIST_PAGE_SIZE
@@ -446,27 +490,35 @@ fetch_detail :: proc(
 				next_offset = albums_next,
 				has_more    = albums_more,
 			}
-		// Singles ride along when they can; a failed second group must not
-		// fail the page. It keeps its cursor at zero with more set, so the
-		// scroll chain retries it instead of dropping the section.
-		singles, singles_total, singles_next, singles_more, singles_status, singles_ok :=
-			fetch_artist_albums(access, id, 0, .Single, allocator, cache_only = cache_only)
-		if singles_ok {
-			detail.singles = Release_Group {
-					items       = singles,
-					total       = singles_total,
-					next_offset = singles_next,
-					has_more    = singles_more,
+		// Singles and compilations ride along when they can; a failed secondary
+		// group must not fail the page. It keeps its cursor at zero with more set,
+		// so the scroll chain retries it instead of dropping the section.
+		for secondary in ([2]Album_Group{.Single, .Compilation}) {
+			slot := detail_release_group(&detail, secondary)
+			items, total, next, more, group_status, group_ok := fetch_artist_albums(
+				access,
+				id,
+				0,
+				secondary,
+				allocator,
+				cache_only = cache_only,
+			)
+			if group_ok {
+				slot^ = Release_Group {
+					items       = items,
+					total       = total,
+					next_offset = next,
+					has_more    = more,
 				}
-		} else {
-			detail.singles = Release_Group {
-					items = make([dynamic]Entry, 0, 0, allocator),
+			} else {
+				slot^ = Release_Group {
+					items    = make([dynamic]Entry, 0, 0, allocator),
+					has_more = true,
+					error    = cache_only ? 0 : group_status != 0 ? group_status : -1,
 				}
-			detail.singles.has_more = true
-			detail.singles.error = cache_only ? 0 : singles_status != 0 ? singles_status : -1
+			}
 		}
-		detail.total = albums_total + singles_total
-		detail.has_more = albums_more || detail.singles.has_more
+		sync_artist_totals(&detail)
 		return detail, 200, true
 	}
 	rows, total, next_offset, has_more, rows_status, rows_ok := fetch_track_page(

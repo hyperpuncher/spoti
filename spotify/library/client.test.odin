@@ -494,3 +494,45 @@ open_detail_inherits_library_membership :: proc(t: ^testing.T) {
 
 }
 
+@(test)
+artist_compilations_page_into_detail_totals :: proc(t: ^testing.T) {
+	client: Client
+	client.requests, _ = chan.create_buffered(chan.Chan(Request), 2, context.allocator)
+	defer stop(&client)
+	fake_worker: thread.Thread
+	client.worker, client.state = &fake_worker, .Ready
+	defer {client.worker = nil}
+
+	client.detail = {
+		ready = true,
+		source = .Artist,
+		id = "art1",
+		has_more = true,
+		albums = {total = 2},
+		singles = {total = 3},
+		compilations = {next_offset = 10, has_more = true},
+	}
+	client.detail_loading = false
+	testing.expect_value(t, album_group_param(.Compilation), "compilation")
+	testing.expect(t, more_rows(&client, .Compilation))
+	mreq, mok := chan.try_recv(client.requests)
+	if testing.expect(t, mok) {
+		defer free_request(mreq)
+		testing.expect(t, mreq.group == .Compilation && mreq.offset == 10)
+	}
+	apply(
+		&client,
+		Result {
+			kind = .More,
+			source = .Artist,
+			id = strings.clone("art1"),
+			group = .Compilation,
+			total = 4,
+			ok = true,
+		},
+	)
+	testing.expect_value(t, client.detail.compilations.total, 4)
+	testing.expect_value(t, client.detail.total, 9)
+	testing.expect(t, !client.detail.has_more)
+	client.detail.id = ""
+}

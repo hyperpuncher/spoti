@@ -642,9 +642,10 @@ open_menu_at :: proc(
 		}
 	}
 	if !client.release_feed.open && client.detail.source == .Artist {
-		for section, group in ([]Visible_Items{visible.releases, visible.singles}) {
-			items := group == 0 ? client.detail.albums.items[:] : client.detail.singles.items[:]
-			id := group == 0 ? "release_card" : "single_card"
+		for group in library.Album_Group {
+			section := visible_release_section(visible, group)
+			items := library.detail_release_group(&client.detail, group).items[:]
+			id := RELEASE_CARD_IDS[group]
 			for index in section.first ..< min(section.last, len(items)) {
 				if !hit_clipped(id, "detail_rows", point, u32(index)) {continue}
 				entry := items[index]

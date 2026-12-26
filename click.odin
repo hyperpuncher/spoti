@@ -531,23 +531,19 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 					open_spotify_uri(detail_card_uri(app.library_client.detail))
 					handled = true
 				} else if app.library_client.detail.source == .Artist {
-					handled =
-						open_release_card(
+					for group in library.Album_Group {
+						if open_release_card(
 							&app.nav_ctx,
 							press,
 							release,
-							"release_card",
-							app.library_client.detail.albums.items[:],
-							visible.releases,
-						) ||
-						open_release_card(
-							&app.nav_ctx,
-							press,
-							release,
-							"single_card",
-							app.library_client.detail.singles.items[:],
-							visible.singles,
-						)
+							RELEASE_CARD_IDS[group],
+							library.detail_release_group(&app.library_client.detail, group).items[:],
+							visible_release_section(visible, group),
+						) {
+							handled = true
+							break
+						}
+					}
 				}
 				if !handled && dj_detail_active(app, app.library_client.detail) {
 					handled = dj_click_links(app, press, release)

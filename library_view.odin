@@ -16,7 +16,28 @@ Visible_Items :: struct {
 }
 
 Frame_Visible :: struct {
-	cards, tracks, releases, singles, feed, queue: Visible_Items,
+	cards, tracks, releases, singles, compilations, feed, queue: Visible_Items,
+}
+
+RELEASE_CARD_IDS := [library.Album_Group]string {
+	.Album       = "release_card",
+	.Single      = "single_card",
+	.Compilation = "compilation_card",
+}
+
+visible_release_section :: proc(
+	visible: Frame_Visible,
+	group: library.Album_Group,
+) -> Visible_Items {
+	switch group {
+	case .Album:
+		return visible.releases
+	case .Single:
+		return visible.singles
+	case .Compilation:
+		return visible.compilations
+	}
+	return visible.releases
 }
 
 // Fitting the hero title measures several font sizes, so the result is kept
@@ -1231,7 +1252,7 @@ artist_page :: proc(
 			&detail.albums,
 			"Albums",
 			"albums_title",
-			"release_card",
+			RELEASE_CARD_IDS[.Album],
 			textures,
 			ui_state,
 			columns,
@@ -1249,7 +1270,7 @@ artist_page :: proc(
 			&detail.singles,
 			"Singles and EPs",
 			"singles_title",
-			"single_card",
+			RELEASE_CARD_IDS[.Single],
 			textures,
 			ui_state,
 			columns,
@@ -1262,6 +1283,24 @@ artist_page :: proc(
 			dt,
 			d,
 			&visible.singles,
+		)
+		leading = release_section(
+			&detail.compilations,
+			"Compilations",
+			"compilations_title",
+			RELEASE_CARD_IDS[.Compilation],
+			textures,
+			ui_state,
+			columns,
+			card_width,
+			row_height,
+			row_gap,
+			usable,
+			viewport_height,
+			leading,
+			dt,
+			d,
+			&visible.compilations,
 		)
 		scroll_fades(
 			"detail_rows",
@@ -2071,9 +2110,7 @@ detail_page :: proc(
 			) {
 				detail_error_notice(client, d)
 			}
-			if len(detail.rows) == 0 &&
-			   len(detail.albums.items) == 0 &&
-			   len(detail.singles.items) == 0 {return}
+			if len(detail.rows) == 0 && !library.detail_has_discography(detail^) {return}
 		}
 		if library.detail_loading_visible(client) {
 			loading_spinner(fx, d)

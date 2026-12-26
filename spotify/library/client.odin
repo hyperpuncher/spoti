@@ -841,11 +841,7 @@ detail_loading_visible :: proc(client: ^Client) -> bool {
 	if !client.detail_loading {return false}
 	if client.detail.header_pending {return true}
 	if time.since(client.detail_loading_at) < 0 {return false}
-	return(
-		len(client.detail.rows) == 0 &&
-		len(client.detail.albums.items) == 0 &&
-		len(client.detail.singles.items) == 0 \
-	)
+	return len(client.detail.rows) == 0 && !detail_has_discography(client.detail)
 }
 
 // Queue an add or removal. One pending write prevents a second write while
@@ -1105,11 +1101,8 @@ detail_buffer_stash :: proc(client: ^Client) {
 	if !outgoing.ready ||
 	   client.detail_error != 0 ||
 	   outgoing.rows_error != 0 ||
-	   outgoing.albums.error != 0 ||
-	   outgoing.singles.error != 0 {return}
-	if len(outgoing.rows) == 0 &&
-	   len(outgoing.albums.items) == 0 &&
-	   len(outgoing.singles.items) == 0 {return}
+	   detail_discography_error(outgoing^) {return}
+	if len(outgoing.rows) == 0 && !detail_has_discography(outgoing^) {return}
 	move_detail(&client.prev_detail, outgoing)
 	client.prev_at = time.now()
 }
@@ -1123,10 +1116,8 @@ detail_buffer_take :: proc(
 ) -> bool {
 	prev := &client.prev_detail
 	if !prev.ready || prev.source != source || prev.id != id {return false}
-	if prev.rows_error != 0 || prev.albums.error != 0 || prev.singles.error != 0 {return false}
-	if len(prev.rows) == 0 &&
-	   len(prev.albums.items) == 0 &&
-	   len(prev.singles.items) == 0 {return false}
+	if prev.rows_error != 0 || detail_discography_error(prev^) {return false}
+	if len(prev.rows) == 0 && !detail_has_discography(prev^) {return false}
 	if time.since(client.prev_at) >= PAGE_TTL {return false}
 	if preview.total > 0 && prev.total > 0 && preview.total != prev.total {return false}
 	// Take first, then bank the outgoing page: the other order would free
@@ -1199,8 +1190,7 @@ more_rows :: proc(client: ^Client, group: Album_Group = .Album, target_offset: i
 	// Page the requested artist section, not hidden albums before singles.
 	offset := client.detail.next_offset
 	if client.detail.source == .Artist {
-		section := &client.detail.albums
-		if group == .Single {section = &client.detail.singles}
+		section := detail_release_group(&client.detail, group)
 		if !section.has_more {return false}
 		offset = section.next_offset
 	} else if target_offset >= 0 {
@@ -1497,12 +1487,10 @@ apply :: proc(client: ^Client, result: Result) {
 					if client.detail.more_failures >= 3 {client.detail.has_more = false}
 				}
 				if local.source == .Artist {
-					group := &client.detail.albums
-					if local.group == .Single {group = &client.detail.singles}
+					group := detail_release_group(&client.detail, local.group)
 					group.error = local.status != 0 ? local.status : -1
 					if client.detail.more_failures >= 3 {group.has_more = false}
-					client.detail.has_more =
-						client.detail.albums.has_more || client.detail.singles.has_more
+					sync_artist_totals(&client.detail)
 				}
 			}
 			if local.ok && client.detail.ready {
@@ -1511,8 +1499,7 @@ apply :: proc(client: ^Client, result: Result) {
 				allocator, arena_ok := init_arena(&client.detail.arena)
 				if !arena_ok {return}
 				if local.source == .Artist {
-					group := &client.detail.albums
-					if local.group == .Single {group = &client.detail.singles}
+					group := detail_release_group(&client.detail, local.group)
 					if group.items.allocator.procedure == nil {group.items.allocator = allocator}
 					for release in local.releases {
 						append(&group.items, clone_entry(release, allocator))
@@ -1521,9 +1508,7 @@ apply :: proc(client: ^Client, result: Result) {
 					group.total = local.total
 					group.next_offset = local.next_offset
 					group.has_more = local.has_more
-					client.detail.total = client.detail.albums.total + client.detail.singles.total
-					client.detail.has_more =
-						client.detail.albums.has_more || client.detail.singles.has_more
+					sync_artist_totals(&client.detail)
 				} else if local.offset == 0 &&
 				   len(client.detail.pages) == 0 &&
 				   len(client.detail.rows) > 0 {

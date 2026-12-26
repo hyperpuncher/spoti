@@ -412,8 +412,8 @@ detail_needs_more :: proc(
 	   client.detail_loading {return false}
 	detail := &client.detail
 	if detail.source == .Artist {
-		section, shown := &detail.albums, visible.releases
-		if group == .Single {section, shown = &detail.singles, visible.singles}
+		section := library.detail_release_group(detail, group)
+		shown := visible_release_section(visible, group)
 		// Card ranges already include an extra row. A track-sized lookahead
 		// fetched hidden sections and several extra ten-release pages.
 		return section.has_more && shown.last > shown.first && shown.last >= len(section.items)
@@ -507,15 +507,14 @@ ensure_covers :: proc(
 				ensure_cover(client, textures, row.image, &budget)
 				ensure_cover(client, textures, row.image_small, &budget)
 			}
-			album_first := min(visible.releases.first, len(client.detail.albums.items))
-			album_last := min(visible.releases.last, len(client.detail.albums.items))
-			for release in client.detail.albums.items[album_first:album_last] {
-				ensure_cover(client, textures, release.image, &budget)
-			}
-			single_first := min(visible.singles.first, len(client.detail.singles.items))
-			single_last := min(visible.singles.last, len(client.detail.singles.items))
-			for release in client.detail.singles.items[single_first:single_last] {
-				ensure_cover(client, textures, release.image, &budget)
+			for group in library.Album_Group {
+				items := library.detail_release_group(&client.detail, group).items[:]
+				shown := visible_release_section(visible, group)
+				first := min(shown.first, len(items))
+				last := min(shown.last, len(items))
+				for release in items[first:last] {
+					ensure_cover(client, textures, release.image, &budget)
+				}
 			}
 		}
 	}
