@@ -193,11 +193,6 @@ release_play_loads_rows_without_leaving_the_feed :: proc(t: ^testing.T) {
 	client.detail.rows[0].uri = "spotify:track:BBBBBBBBBBBBBBBBBBBBBB"
 	testing.expect(t, detail_rows_ready(&client))
 	testing.expect(t, !detail_play_enabled(&client), "the hidden hero must stay inactive")
-	queue: [dynamic]Play_Item
-	defer free_play_queue(&queue)
-	queue_detail_rows(&queue, &client.detail)
-	testing.expect_value(t, len(queue), 1)
-	testing.expect_value(t, queue[0].uri, client.detail.rows[0].uri)
 	testing.expect(t, client.release_feed.open)
 }
 

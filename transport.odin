@@ -37,9 +37,8 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		} else if app.drag_index >= 0 &&
 		   app.drag_index < len(app.library_client.detail.rows) &&
 		   app.library_client.detail.rows[app.drag_index].uri != "" {
-			index := app.drag_index
-			frame.track_selected = app_queue_detail(app, index)
-			if frame.track_selected {
+			if app_queue_detail(app, app.drag_index) {
+				replace_string(&app.release_play_uri, "")
 				state_note_recent(&app.app_state, detail_card_uri(app.library_client.detail))
 				app.order_dirty = true
 				app.state_dirty = true
@@ -129,7 +128,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		}
 	}
 	if app.device_open && clicked && click_hit("device_picker", press, release) {
-		active_device := footer_active_device(app)
+		active_device := current_playback(app).device_id
 		target_name := app.soloist_snap.device_name != "" ? app.soloist_snap.device_name : "spoti"
 		for device, index in app.library_client.devices {
 			if device.restricted ||
@@ -160,13 +159,9 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		if !received {break}
 		switch command {
 		case .Play:
-			if app.remote_control {
-				if !app.library_client.remote.playing {app_set_remote_playing(app, true)}
-			} else if app.stage != .Playing {frame.space_pressed = true}
+			if !app_is_playing(app) {frame.space_pressed = true}
 		case .Pause:
-			if app.remote_control {
-				if app.library_client.remote.playing {app_set_remote_playing(app, false)}
-			} else if app.stage == .Playing {frame.space_pressed = true}
+			if app_is_playing(app) {frame.space_pressed = true}
 		case .Play_Pause:
 			frame.space_pressed = true
 		case .Stop:
@@ -176,8 +171,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		case .Previous:
 			track_delta -= 1
 		case .Seek:
-			position := app.remote_control ? app_remote_position_ms(app) : app.displayed_ms
-			requested_ms, seek_requested = position + value, true
+			requested_ms, seek_requested = current_playback(app).position_ms + value, true
 		case .Set_Position:
 			requested_ms, seek_requested = value, true
 		case .Quit:
@@ -209,7 +203,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			app_open_soloist_setup(app)
 		}
 	}
-	seek_duration := max(0, footer_duration(app))
+	seek_duration := max(0, current_playback(app).duration_ms)
 	if seek_requested && seek_duration > 0 {
 		position := clamp(requested_ms, 0, seek_duration)
 		if app.remote_control {
@@ -245,8 +239,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		click_hit("hero_play", press, release) &&
 		detail_play_enabled(&app.library_client)
 	if app.release_play_uri != "" {
-		if frame.track_selected ||
-		   stop_pressed ||
+		if stop_pressed ||
 		   !detail_matches_uri(app.library_client.detail, app.release_play_uri) ||
 		   app.library_client.detail_error != 0 {
 			replace_string(&app.release_play_uri, "")
@@ -255,7 +248,6 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			replace_string(&app.release_play_uri, "")
 		}
 	}
-	frame.restart_playback = frame.track_selected || hero_start
 	if hero_start {
 		if app_queue_detail(app, 0) {
 			state_note_recent(&app.app_state, detail_card_uri(app.library_client.detail))
@@ -265,12 +257,12 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 	}
 	if clicked && click_hit("footer_title", press, release) {
 		if !frame.link_album {
-			log.warnf("footer title dead queue=%v items=%d", frame.queue_at, len(app.play_queue))
+			log.warnf("footer title dead items=%d", len(app.play_queue))
 		} else {
 			preview := library.Entry {
 				name  = frame.foot_album,
 				uri   = frame.foot_album_uri,
-				image = app.player_cover,
+				image = current_playback(app).cover,
 			}
 			_ = open_entry_page(&app.nav_ctx, preview)
 		}
@@ -286,18 +278,15 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		if app.remote_control {
 			app_set_remote_playing(app, !app.library_client.remote.playing)
 		} else if app_soloist_ready(app) {
+			last := app.app_state.last_played
 			if app_soloist_active(app) {
-				soloist.send(&app.soloist_client, app.stage == .Playing ? .Pause : .Play)
+				soloist.send(&app.soloist_client, app.soloist_snap.state.playing ? .Pause : .Play)
 			} else if (strings.has_prefix(app.queue_detail, "spotify:album:") ||
 				   strings.has_prefix(app.queue_detail, "spotify:playlist:")) &&
-			   app.selected != "" {
-				_ = app_start_playback(app, app.queue_detail, app.selected)
-			} else if app.play_index >= 0 &&
-			   app.play_index < len(app.play_queue) &&
-			   len(app.play_queue) > 1 {
-				_ = app_start_playback(app, "", "", collect_uris(app.play_queue[app.play_index:]))
-			} else if app.selected != "" {
-				soloist.send(&app.soloist_client, .Play_Uri, app.selected)
+			   last.track != "" {
+				_ = app_start_playback(app, app.queue_detail, last.track)
+			} else if last.track != "" {
+				soloist.send(&app.soloist_client, .Play_Uri, last.track)
 			} else {
 				soloist.send(&app.soloist_client, .Play)
 			}
@@ -306,25 +295,22 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		}
 	}
 	if app.mpris_active {
-		synced :=
-			app.footer_uri == app.selected &&
-			app.play_index >= 0 &&
-			app.play_index < len(app.play_queue)
+		pb := current_playback(app)
 		mpris.update(
 			{
-				title = app.title,
-				artist = app.artist,
-				album = synced ? app.play_queue[app.play_index].album : "",
-				art_url = app.displayed_cover,
-				duration_ms = app.duration_ms,
-				position_ms = app.remote_control ? app_remote_position_ms(app) : app.displayed_ms,
-				playing = app_is_playing(app),
+				title = pb.title,
+				artist = pb.artist,
+				album = pb.album,
+				art_url = pb.cover,
+				duration_ms = pb.duration_ms,
+				position_ms = pb.position_ms,
+				playing = pb.playing,
 				shuffle = app.shuffle,
 				repeat = app.repeat,
 				volume = app.volume,
 				can_seek = frame.seek_enabled,
-				can_next = app.remote_control || app_soloist_active(app),
-				can_previous = app.remote_control || app_soloist_active(app),
+				can_next = pb.source != .Idle,
+				can_previous = pb.source != .Idle,
 			},
 		)
 	}

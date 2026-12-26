@@ -75,69 +75,9 @@ state_toggle_pin_and_recent_keep_most_recent_first :: proc(t: ^testing.T) {
 }
 
 @(test)
-reopened_queue_continues_after_the_same_duplicate_track :: proc(t: ^testing.T) {
-	loaded := parse_state(
-		`{"last_collection":"spotify:album:browsed","last_played":{"track":"spotify:track:duplicate","collection":"spotify:playlist:playing","queue_index":2,"shuffle":true,"queue":[{"uri":"spotify:track:duplicate","name":"First track","duration_ms":120000,"order":2,"queued":true},{"uri":"spotify:track:other","order":3},{"uri":"spotify:track:duplicate","order":0,"album":"Album","album_uri":"spotify:album:original","artist_links":[{"name":"Artist","uri":"spotify:artist:original"}]},{"uri":"spotify:track:next","order":1}]}}`,
-	)
-	defer free_state(&loaded)
-	encoded := format_state(&loaded)
-	defer delete(encoded)
-	app := App {
-		app_state  = parse_state(encoded),
-		play_index = -1,
-	}
-	defer {
-		free_state(&app.app_state)
-		free_play_queue(&app.play_queue)
-		delete(app.queue_detail)
-	}
-	app_restore_play_queue(&app)
-	if !testing.expect_value(t, len(app.play_queue), 4) {return}
-	testing.expect_value(t, app.play_index, 2)
-	testing.expect_value(t, app.queue_detail, "spotify:playlist:playing")
-	testing.expect_value(t, app.app_state.last_collection, "spotify:album:browsed")
-	testing.expect(t, app.shuffle)
-	// Restore moves ownership; encoding borrows the live queue without retaining it.
-	testing.expect_value(t, len(app.app_state.last_played.queue), 0)
-	view := app.app_state
-	view.last_played.queue = app.play_queue
-	saved := format_state(&view)
-	defer delete(saved)
-	decoded := parse_state(saved)
-	defer free_state(&decoded)
-	testing.expect_value(t, len(decoded.last_played.queue), 4)
-	testing.expect(t, decoded.last_played.queue[0].queued)
-	testing.expect_value(t, decoded.last_played.queue[0].name, "First track")
-	testing.expect_value(t, decoded.last_played.queue[0].duration_ms, 120_000)
-	testing.expect_value(t, app.play_queue[2].album_uri, "spotify:album:original")
-	testing.expect_value(t, app.play_queue[2].artist_links[0].uri, "spotify:artist:original")
-	selected, cover: string
-	defer {delete(selected); delete(cover)}
-	testing.expect(t, select_play_item(app.play_queue[:], app.play_index + 1, &selected, &cover))
-	app.play_index += 1
-	testing.expect_value(t, selected, "spotify:track:next")
-	testing.expect(t, !select_play_item(app.play_queue[:], app.play_index + 1, &selected, &cover))
-}
-
-@(test)
-invalid_saved_queue_does_not_replace_the_footer_track :: proc(t: ^testing.T) {
-	loaded := parse_state(
-		`{"last_played":{"track":"spotify:track:current","queue_index":8,"queue":[{"uri":"spotify:track:current"}]}}`,
-	)
-	defer free_state(&loaded)
-	testing.expect_value(t, loaded.last_played.track, "spotify:track:current")
-	testing.expect_value(t, len(loaded.last_played.queue), 0)
-	mismatch := parse_state(
-		`{"last_played":{"track":"spotify:track:current","queue_index":0,"queue":[{"uri":"spotify:track:other"}]}}`,
-	)
-	defer free_state(&mismatch)
-	testing.expect_value(t, len(mismatch.last_played.queue), 0)
-}
-
-@(test)
 state_last_played_round_trips_and_rejects_bad_values :: proc(t: ^testing.T) {
 	loaded := parse_state(
-		`{"last_played":{"track":"spotify:track:abc","title":"Song = Live","artist":"X, Y","cover":"https://i.scdn.co/image/c","album":"An Album","album_uri":"spotify:album:abc","first_artist":"X","artist_uri":"spotify:artist:xyz"},"last_collection":"spotify:album:abc","last_name":"An Album"}`,
+		`{"last_played":{"track":"spotify:track:abc","title":"Song = Live","artist":"X, Y","cover":"https://i.scdn.co/image/c","album":"An Album","album_uri":"spotify:album:abc","first_artist":"X","artist_uri":"spotify:artist:xyz","collection":"spotify:album:abc","queue":[{"uri":"spotify:track:legacy"}]},"last_collection":"spotify:album:abc","last_name":"An Album"}`,
 	)
 	defer free_state(&loaded)
 	testing.expect_value(t, loaded.last_played.track, "spotify:track:abc")
@@ -155,14 +95,7 @@ state_last_played_round_trips_and_rejects_bad_values :: proc(t: ^testing.T) {
 	defer delete(encoded)
 	decoded := parse_state(encoded)
 	defer free_state(&decoded)
-	testing.expect_value(t, decoded.last_played.track, loaded.last_played.track)
-	testing.expect_value(t, decoded.last_played.title, loaded.last_played.title)
-	testing.expect_value(t, decoded.last_played.artist, loaded.last_played.artist)
-	testing.expect_value(t, decoded.last_played.cover, loaded.last_played.cover)
-	testing.expect_value(t, decoded.last_played.album, loaded.last_played.album)
-	testing.expect_value(t, decoded.last_played.album_uri, loaded.last_played.album_uri)
-	testing.expect_value(t, decoded.last_played.first_artist, loaded.last_played.first_artist)
-	testing.expect_value(t, decoded.last_played.artist_uri, loaded.last_played.artist_uri)
+	testing.expect_value(t, decoded.last_played, loaded.last_played)
 	testing.expect_value(t, decoded.last_collection, loaded.last_collection)
 	testing.expect_value(t, decoded.last_name, loaded.last_name)
 

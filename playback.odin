@@ -11,12 +11,6 @@ import sdl "vendor:sdl3"
 
 PREVIOUS_RESTART_MS :: 3000
 
-Stage :: enum {
-	Idle,
-	Playing,
-	Paused,
-}
-
 Play_Item :: struct {
 	uri:          string,
 	name:         string,
@@ -26,7 +20,6 @@ Play_Item :: struct {
 	album:        string,
 	album_uri:    string,
 	cover:        string,
-	source_row:   int, // 1-based collection slot; 0 for manual additions or unknown
 	explicit:     bool,
 	commentary:   bool, // true for DJ voice breaks (spotify:media: / unknown entity)
 	queued:       bool, // added manually; not a row from the playing collection
@@ -36,11 +29,7 @@ free_play_item :: proc(item: Play_Item) {
 	delete(item.uri)
 	delete(item.name)
 	delete(item.artist)
-	for link in item.artist_links {
-		delete(link.name)
-		delete(link.uri)
-	}
-	delete(item.artist_links)
+	library.free_artist_links(item.artist_links)
 	delete(item.album)
 	delete(item.album_uri)
 	delete(item.cover)
@@ -52,52 +41,6 @@ free_play_queue :: proc(items: ^[dynamic]Play_Item) {
 	items^ = nil
 }
 
-clone_play_item :: proc(item: $T, fallback_cover: string = "", source_row: int = 0) -> Play_Item {
-	row: library.Track_Row
-	when T == library.Entry {
-		first: [1]library.Artist_Link
-		row = {
-			uri         = item.uri,
-			name        = item.name,
-			artists     = item.subtitle,
-			album       = item.album,
-			album_uri   = item.album_uri,
-			image       = item.image,
-			duration_ms = item.duration_ms,
-		}
-		if item.first_artist != "" || item.artist_uri != "" {
-			first[0] = {
-				name = item.first_artist,
-				uri  = item.artist_uri,
-			}
-			row.artist_links = first[:]
-		}
-	} else when T == Play_Item {
-		row = {
-			uri          = item.uri,
-			name         = item.name,
-			artists      = item.artist,
-			artist_links = item.artist_links,
-			album        = item.album,
-			album_uri    = item.album_uri,
-			image_small  = item.cover,
-			duration_ms  = item.duration_ms,
-		}
-	} else {row = item}
-	cover := row.image_small != "" ? row.image_small : row.image != "" ? row.image : fallback_cover
-	return {
-		uri = strings.clone(row.uri),
-		name = strings.clone(row.name),
-		duration_ms = row.duration_ms,
-		artist = strings.clone(row.artists),
-		artist_links = library.clone_artist_links(row.artist_links),
-		album = strings.clone(row.album),
-		album_uri = strings.clone(row.album_uri),
-		cover = strings.clone(cover),
-		source_row = source_row,
-	}
-}
-
 collect_uris :: proc(rows: []$T, allocator := context.temp_allocator) -> []string {
 	uris := make([dynamic]string, 0, min(len(rows), 100), allocator)
 	for row in rows {
@@ -106,17 +49,6 @@ collect_uris :: proc(rows: []$T, allocator := context.temp_allocator) -> []strin
 		if len(uris) >= 100 {break}
 	}
 	return uris[:]
-}
-
-build_play_queue :: proc(items: ^[dynamic]Play_Item, rows: []$T, fallback_cover: string = "") {
-	free_play_queue(items)
-	count := 0
-	for item in rows {if item.uri != "" {count += 1}}
-	items^ = make([dynamic]Play_Item, 0, count)
-	for item, index in rows {
-		if item.uri == "" {continue}
-		append(items, clone_play_item(item, fallback_cover, source_row = index + 1))
-	}
 }
 
 PENDING_PLAY_TIMEOUT_NS :: u64(8 * time.Second)
@@ -233,27 +165,118 @@ app_start_dj :: proc(app: ^App, detail: library.Detail) -> bool {
 	return true
 }
 
+SOLOIST_ACTIVE_STATUSES :: bit_set[soloist.Status]{.Ready, .Starting, .Disabled}
+
 soloist_needs_setup :: proc(status: soloist.Status) -> bool {
-	return status not_in (bit_set[soloist.Status]{.Ready, .Starting, .Disabled})
+	return status not_in SOLOIST_ACTIVE_STATUSES
 }
 
-footer_duration :: proc(app: ^App) -> int {
-	return app.remote_control ? app.library_client.remote.duration : app.duration_ms
+Playback_Source :: enum {
+	Idle,
+	Local,
+	Remote,
 }
 
-footer_cover :: proc(app: ^App) -> string {
-	return app.remote_control ? app.library_client.remote.cover : app.player_cover
+// Unified frame-scoped snapshot of the active playback target: live remote
+// Connect state, live Soloist WebSocket state, or last_played when idle.
+Playback_View :: struct {
+	source:       Playback_Source,
+	playing:      bool,
+	buffering:    bool,
+	uri:          string,
+	title:        string,
+	artist:       string,
+	album:        string,
+	album_uri:    string,
+	artist_links: []library.Artist_Link,
+	cover:        string,
+	device:       string,
+	device_id:    string,
+	position_ms:  int,
+	duration_ms:  int,
+	commentary:   bool,
 }
 
-footer_active_device :: proc(app: ^App) -> string {
-	if app_soloist_active(app) && app.soloist_device_id != "" {return app.soloist_device_id}
-	if app.remote_control {return app.library_client.remote.device_id}
-	for device in app.library_client.devices {if device.active {return device.id}}
-	return ""
+current_playback :: proc(app: ^App) -> Playback_View {
+	if app.remote_control {
+		remote := &app.library_client.remote
+		return {
+			source = .Remote,
+			playing = remote.playing,
+			uri = remote.uri,
+			title = remote.title,
+			artist = remote.artist,
+			album = remote.album,
+			album_uri = remote.album_uri,
+			artist_links = remote.artist_links,
+			cover = remote.cover,
+			device = remote.device,
+			device_id = remote.device_id,
+			position_ms = app_remote_position_ms(app),
+			duration_ms = remote.duration,
+		}
+	}
+	if app_soloist_active(app) {
+		st := &app.soloist_snap.state
+		title := st.track.commentary && st.track.name == "" ? "DJ commentary" : st.track.name
+		artist := st.track.commentary && st.track.artist == "" ? "DJ" : st.track.artist
+		album, album_uri := st.track.album, st.track.album_uri
+		artist_links: []library.Artist_Link
+		if app.play_index >= 0 &&
+		   app.play_index < len(app.play_queue) &&
+		   app.play_queue[app.play_index].uri == st.track.uri {
+			item := app.play_queue[app.play_index]
+			album, album_uri, artist_links = item.album, item.album_uri, item.artist_links
+		}
+		return {
+			source = .Local,
+			playing = st.playing,
+			buffering = st.buffering,
+			uri = st.track.uri,
+			title = title,
+			artist = artist,
+			album = album,
+			album_uri = album_uri,
+			artist_links = artist_links,
+			cover = st.track.cover,
+			device_id = app.soloist_device_id,
+			position_ms = app.displayed_ms,
+			duration_ms = st.track.duration_ms,
+			commentary = st.track.commentary,
+		}
+	}
+	played := &app.app_state.last_played
+	artist_links: []library.Artist_Link
+	if played.artist_uri != "" &&
+	   played.first_artist != "" &&
+	   played.artist == played.first_artist {
+		artist_links = make([]library.Artist_Link, 1, context.temp_allocator)
+		artist_links[0] = {
+			name = played.first_artist,
+			uri  = played.artist_uri,
+		}
+	}
+	active_device := ""
+	for device in app.library_client.devices {if device.active {active_device = device.id; break}}
+	return {
+		source = .Idle,
+		uri = played.track,
+		title = played.title,
+		artist = played.artist,
+		album = played.album,
+		album_uri = played.album_uri,
+		artist_links = artist_links,
+		cover = played.cover,
+		device_id = active_device,
+	}
+}
+
+app_soloist_playing :: proc(app: ^App) -> bool {
+	return app_soloist_active(app) && app.soloist_snap.state.playing
 }
 
 app_is_playing :: proc(app: ^App) -> bool {
-	return app.remote_control ? app.library_client.remote.playing : app.stage == .Playing
+	return app.remote_control ? app.library_client.remote.playing : app_soloist_playing(app)
 }
 
 app_remote_position_ms :: proc(app: ^App, now_ns: u64 = 0) -> int {
@@ -463,6 +486,7 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 	prev_status := app.soloist_snap.status
 	prev_active := app.soloist_snap.state.active
 	prev_playing := app.soloist_snap.state.playing
+	prev_buffering := app.soloist_snap.state.buffering
 	prev_queue_gen := app.soloist_snap.queue_gen
 	prev_track := ""
 	prev_track_name := ""
@@ -545,21 +569,10 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 			app.remote_probe_retries = 0
 			app.remote_refresh_at = 0
 		}
-		next_stage: Stage = st.playing ? .Playing : (st.track.uri != "" ? .Paused : .Idle)
-		if next_stage != app.stage {frame.redraw = true}
-		app.stage = next_stage
-		if st.track.uri != "" {
-			title := st.track.commentary && st.track.name == "" ? "DJ commentary" : st.track.name
-			artist := st.track.commentary && st.track.artist == "" ? "DJ" : st.track.artist
-			if st.track.uri != app.selected || title != app.title {frame.redraw = true}
-			replace_string(&app.selected, st.track.uri)
-			replace_string(&app.title, title)
-			replace_string(&app.artist, artist)
-			replace_string(&app.player_cover, st.track.cover)
-			replace_string(&app.displayed_cover, st.track.cover)
-			replace_string(&app.footer_uri, st.track.uri)
-			app.duration_ms = st.track.duration_ms
+		if !prev_active || st.playing != prev_playing || st.buffering != prev_buffering {
+			frame.redraw = true
 		}
+		if st.track.uri != prev_track || st.track.name != prev_track_name {frame.redraw = true}
 		if st.context_uri != "" {
 			replace_string(&app.queue_detail, st.context_uri)
 		}
@@ -582,7 +595,6 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 		}
 	} else if changed && prev_active {
 		app.seek_pending_until_ms = 0
-		app.stage = .Idle
 		app.remote_probe_retries = REMOTE_HANDOFF_RETRIES
 		app_probe_remote(app)
 		frame.redraw = true
@@ -687,12 +699,19 @@ app_library_result :: proc(result: ^library.Result, user_data: rawptr) {
 	case .Player_State:
 		if result.ok {
 			app.remote_synced_at = sdl.GetTicksNS()
+			device := result.player
 			if !app_soloist_active(app) {
-				device := result.player
 				is_soloist :=
 					app.soloist_device_id != "" && device.device_id == app.soloist_device_id
 				app.remote_control = device.device_id != "" && !is_soloist && !device.restricted
 				if app.remote_control {app.remote_probe_retries = 0}
+			}
+			if app.remote_control {
+				app.shuffle = device.shuffle
+				app.repeat = device.repeat
+				if !app.volume_dragging && device.volume >= 0 {
+					app.volume = f32(device.volume) / 100.0
+				}
 			}
 		} else if result.status == 204 {
 			app.remote_control = false
@@ -702,57 +721,75 @@ app_library_result :: proc(result: ^library.Result, user_data: rawptr) {
 			queued := 0
 			for row in result.detail.rows {
 				if row.uri == "" {continue}
-				if app_soloist_ready(app) && !app.remote_control {
-					soloist.send(&app.soloist_client, .Add_To_Queue, row.uri)
-					queued += 1
-				}
+				if enqueue_track(app, row.uri) {queued += 1}
 			}
-			if queued > 0 {
-				show_toast(app, "Added to queue")
-			} else {
-				show_toast(app, "Couldn't add to queue")
-			}
+			show_toast(app, queued > 0 ? "Added to queue" : "Couldn't add to queue")
 		} else {
 			show_toast(app, "Couldn't add to queue")
 		}
 	}
 }
 
-// Add a track or album to Soloist's playback queue.
+enqueue_track :: proc(app: ^App, uri: string) -> bool {
+	if app.remote_control {
+		return library.send_player_command(&app.library_client, .Add_To_Queue, 0, uri)
+	}
+	if app_soloist_ready(app) {
+		soloist.send(&app.soloist_client, .Add_To_Queue, uri)
+		return true
+	}
+	return false
+}
+
+// Add a track or album to Soloist or the active remote Connect queue.
 app_enqueue_uri :: proc(app: ^App, uri: string) -> bool {
 	if strings.has_prefix(uri, "spotify:album:") {
 		return library.queue_album(&app.library_client, uri)
 	}
 	if !strings.has_prefix(uri, "spotify:track:") {return false}
-	if app_soloist_ready(app) && !app.remote_control {
-		soloist.send(&app.soloist_client, .Add_To_Queue, uri)
+	if enqueue_track(app, uri) {
 		show_toast(app, "Added to queue")
 		return true
 	}
 	return false
 }
 
-app_restore_play_queue :: proc(app: ^App) {
-	played := &app.app_state.last_played
-	app.shuffle = played.shuffle
-	if played.queue_index < 0 || played.queue_index >= len(played.queue) {return}
-	if played.queue[played.queue_index].uri != played.track {return}
-	free_play_queue(&app.play_queue)
-	app.play_queue, played.queue = played.queue, nil
-	app.play_index = played.queue_index
-	replace_string(&app.queue_detail, played.collection)
+// Optimistic footer update for the polled remote path and cold-start idle state.
+// Active local Soloist updates directly from its loopback WebSocket.
+app_note_optimistic_track :: proc(app: ^App, item: Play_Item) {
+	if item.uri == "" || item.name == "" {return}
+	if app.remote_control {
+		remote := &app.library_client.remote
+		replace_string(&remote.uri, item.uri)
+		replace_string(&remote.title, item.name)
+		replace_string(&remote.artist, item.artist)
+		replace_string(&remote.album, item.album)
+		replace_string(&remote.album_uri, item.album_uri)
+		library.free_artist_links(remote.artist_links)
+		remote.artist_links = library.clone_artist_links(item.artist_links)
+		replace_string(&remote.cover, item.cover)
+		remote.duration = item.duration_ms
+		remote.progress = 0
+		remote.playing = true
+		app.remote_synced_at = sdl.GetTicksNS()
+	} else if !app_soloist_active(app) {
+		played := &app.app_state.last_played
+		replace_string(&played.track, item.uri)
+		replace_string(&played.title, item.name)
+		replace_string(&played.artist, item.artist)
+		replace_string(&played.album, item.album)
+		replace_string(&played.album_uri, item.album_uri)
+		replace_string(&played.cover, item.cover)
+		first_artist, artist_uri := "", ""
+		if len(item.artist_links) > 0 {
+			first_artist, artist_uri = item.artist_links[0].name, item.artist_links[0].uri
+		}
+		replace_string(&played.first_artist, first_artist)
+		replace_string(&played.artist_uri, artist_uri)
+	}
 }
 
-// Builds the queue from the open detail. Album track objects carry no album
-// block, so those rows would leave the footer title unlinked; stamp them
-// from the open page while it is in scope.
-queue_detail_rows :: proc(items: ^[dynamic]Play_Item, detail: ^library.Detail) {
-	build_play_queue(items, detail.rows[:], detail.image_small)
-	stamp_queue_album(items, detail)
-}
-
-// Row, menu, and hero playback: optimistically update footer metadata and
-// start playback on Soloist or the active remote Connect device.
+// Row, menu, and hero playback on Soloist or the active remote Connect device.
 app_queue_detail :: proc(app: ^App, index: int) -> bool {
 	detail := &app.library_client.detail
 	if detail.live_session {
@@ -764,21 +801,21 @@ app_queue_detail :: proc(app: ^App, index: int) -> bool {
 		if dj_detail_active(app, detail^) {
 			soloist.send(
 				&app.soloist_client,
-				app.stage == .Playing || app.soloist_snap.state.buffering ? .Pause : .Play,
+				app_soloist_playing(app) || app.soloist_snap.state.buffering ? .Pause : .Play,
 			)
 			return true
 		}
 		return app_start_dj(app, detail^)
 	}
 	if index < 0 || index >= len(detail.rows) {return false}
-	target_uri := detail.rows[index].uri
-	if target_uri == "" {return false}
+	row := detail.rows[index]
+	if row.uri == "" {return false}
 	context_uri, offset_uri := "", ""
 	uris: []string
 	switch detail.source {
 	case .Album, .Playlist:
 		context_uri = detail_card_uri(detail^)
-		if index > 0 || app.shuffle {offset_uri = target_uri}
+		if index > 0 || app.shuffle {offset_uri = row.uri}
 	case .Artist:
 		if index == 0 {
 			context_uri = detail_card_uri(detail^)
@@ -789,57 +826,27 @@ app_queue_detail :: proc(app: ^App, index: int) -> bool {
 		uris = collect_uris(detail.rows[index:])
 	}
 	if !app_start_playback(app, context_uri, offset_uri, uris) {return false}
-	queue_detail_rows(&app.play_queue, detail)
 	replace_string(&app.queue_detail, detail_card_uri(detail^))
-	start := -1
-	for item, at in app.play_queue {
-		if item.source_row == index + 1 {start = at; break}
+	album, album_uri := row.album, row.album_uri
+	if album_uri == "" && detail.source == .Album && detail.id != "" {
+		album = detail.name
+		album_uri = library.library_uri(.Album, detail.id, context.temp_allocator)
 	}
-	if start < 0 && len(app.play_queue) > 0 {start = 0}
-	if start >= 0 {_ = app_select_play_item(app, start)}
-	return true
-}
-
-stamp_queue_album :: proc(items: ^[dynamic]Play_Item, detail: ^library.Detail) {
-	if detail.source != .Album || len(detail.id) == 0 {return}
-	uri := fmt.tprintf("spotify:album:%s", detail.id)
-	for &item in items {
-		if item.queued || len(item.album_uri) > 0 {continue}
-		item.album_uri = strings.clone(uri)
-		item.album = strings.clone(detail.name)
-	}
-}
-
-select_play_item :: proc(items: []Play_Item, index: int, selected, cover: ^string) -> bool {
-	if index < 0 || index >= len(items) {return false}
-	replace_string(selected, items[index].uri)
-	replace_string(cover, items[index].cover)
-	return true
-}
-
-app_select_play_item :: proc(app: ^App, index: int) -> bool {
-	if !select_play_item(app.play_queue[:], index, &app.selected, &app.player_cover) {return false}
-	app.play_index = index
-	item := app.play_queue[index]
-	if item.name != "" {
-		replace_string(&app.title, item.name)
-		replace_string(&app.artist, item.artist)
-		replace_string(&app.footer_uri, item.uri)
-		app.duration_ms = item.duration_ms
-		app.displayed_ms = 0
-		app.seek_pending_until_ms = 0
-		if app.remote_control {
-			remote := &app.library_client.remote
-			replace_string(&remote.uri, item.uri)
-			replace_string(&remote.title, item.name)
-			replace_string(&remote.artist, item.artist)
-			replace_string(&remote.cover, item.cover)
-			remote.duration = item.duration_ms
-			remote.progress = 0
-			remote.playing = true
-			app.remote_synced_at = sdl.GetTicksNS()
-		}
-	}
+	cover :=
+		row.image_small != "" ? row.image_small : row.image != "" ? row.image : detail.image_small
+	app_note_optimistic_track(
+		app,
+		{
+			uri = row.uri,
+			name = row.name,
+			artist = row.artists,
+			album = album,
+			album_uri = album_uri,
+			cover = cover,
+			duration_ms = row.duration_ms,
+			artist_links = row.artist_links,
+		},
+	)
 	return true
 }
 

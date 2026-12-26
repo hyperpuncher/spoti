@@ -267,11 +267,7 @@ app_events :: proc(app: ^App, frame: ^Frame) -> (bool, bool) {
 							)
 							uris := [1]string{track_uri}
 							_ = app_start_playback(app, "", "", uris[:])
-							replace_string(&app.selected, track_uri)
-							replace_string(&app.player_cover, "")
-							free_play_queue(&app.play_queue)
 							replace_string(&app.queue_detail, "")
-							app.play_index = -1
 							ui.editor_set_text(&app.editor, "")
 							app.input_active = false
 							_ = sdl.StopTextInput(app.state.window)

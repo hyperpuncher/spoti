@@ -35,10 +35,7 @@ Last_Played :: struct {
 	album_uri:    string, // spotify:album:<id>
 	first_artist: string,
 	artist_uri:   string, // spotify:artist:<id>
-	queue:        [dynamic]Play_Item, // loaded metadata; moved to playback on restore
-	queue_index:  int,
 	collection:   string, // playing source, independent of the browsed page
-	shuffle:      bool,
 }
 
 State :: struct {
@@ -69,7 +66,6 @@ free_state :: proc(app_state: ^State) {
 	delete(app_state.last_played.album_uri)
 	delete(app_state.last_played.first_artist)
 	delete(app_state.last_played.artist_uri)
-	free_play_queue(&app_state.last_played.queue)
 	delete(app_state.last_played.collection)
 	delete(app_state.last_collection)
 	delete(app_state.last_name)
@@ -143,23 +139,6 @@ sanitize_state :: proc(app_state: ^State) {
 		"spotify:album:",
 		"spotify:artist:",
 	)
-	valid_queue := played.queue_index >= 0 && played.queue_index < len(played.queue)
-	for &item in played.queue {
-		cap_string(&item.name, 256)
-		item.duration_ms = max(0, item.duration_ms)
-		clear_unless_uri(&item.uri, "spotify:track:")
-		if item.uri == "" {valid_queue = false}
-		cap_string(&item.artist, 256)
-		cap_string(&item.album, 256)
-		clear_unless_uri(&item.album_uri, "spotify:album:")
-		clear_unless_cover(&item.cover)
-		for &link in item.artist_links {
-			cap_string(&link.name, 256)
-			clear_unless_uri(&link.uri, "spotify:artist:")
-		}
-	}
-	if valid_queue {valid_queue = played.queue[played.queue_index].uri == played.track}
-	if !valid_queue {free_play_queue(&played.queue); played.queue_index = 0}
 }
 
 // Only bounded HTTPS artwork URLs belong in saved playback metadata.
@@ -349,27 +328,6 @@ clone_state_snapshot :: proc(src: ^State) -> (snap: State_Snapshot, ok: bool) {
 	lp.first_artist = strings.clone(lp.first_artist, allocator)
 	lp.artist_uri = strings.clone(lp.artist_uri, allocator)
 	lp.collection = strings.clone(lp.collection, allocator)
-	src_queue := src.last_played.queue
-	lp.queue = make([dynamic]Play_Item, len(src_queue), allocator)
-	for item, i in src_queue {
-		copy_item := item
-		copy_item.uri = strings.clone(item.uri, allocator)
-		copy_item.name = strings.clone(item.name, allocator)
-		copy_item.artist = strings.clone(item.artist, allocator)
-		copy_item.album = strings.clone(item.album, allocator)
-		copy_item.album_uri = strings.clone(item.album_uri, allocator)
-		copy_item.cover = strings.clone(item.cover, allocator)
-		if len(item.artist_links) > 0 {
-			copy_item.artist_links = make([]library.Artist_Link, len(item.artist_links), allocator)
-			for link, j in item.artist_links {
-				copy_item.artist_links[j] = {
-					name = strings.clone(link.name, allocator),
-					uri  = strings.clone(link.uri, allocator),
-				}
-			}
-		}
-		lp.queue[i] = copy_item
-	}
 	snap.state = dst
 	return snap, true
 }

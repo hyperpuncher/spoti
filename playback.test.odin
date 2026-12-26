@@ -1,5 +1,6 @@
 package main
 
+import "core:sync"
 import "core:testing"
 import library "spotify/library"
 import soloist "spotify/soloist"
@@ -40,7 +41,7 @@ player_state_adopts_a_remote_device_only_without_active_soloist :: proc(t: ^test
 	app.library_client.remote.device_id = "phone"
 	app_library_result(&remote, &app)
 	testing.expect(t, !app.remote_control)
-	testing.expect_value(t, footer_active_device(&app), "local")
+	testing.expect_value(t, current_playback(&app).device_id, "local")
 }
 
 @(test)
@@ -171,7 +172,7 @@ connect_handoff_preserves_remote_control_and_clears_pending_play :: proc(t: ^tes
 		playing     = true,
 		position_ms = 5000,
 	}
-	app.soloist_client.version = 1
+	sync.atomic_store(&app.soloist_client.version, 1)
 	frame: Frame
 	app_soloist_sync(&app, &frame)
 	testing.expect(t, app.remote_control)
@@ -183,7 +184,7 @@ connect_handoff_preserves_remote_control_and_clears_pending_play :: proc(t: ^tes
 		active  = false,
 		playing = false,
 	}
-	app.soloist_client.version = 2
+	sync.atomic_store(&app.soloist_client.version, 2)
 	app_soloist_sync(&app, &frame)
 	testing.expect(t, !app.pending_play.active)
 	testing.expect_value(t, app.remote_probe_retries, REMOTE_HANDOFF_RETRIES)
@@ -204,7 +205,7 @@ connect_handoff_preserves_remote_control_and_clears_pending_play :: proc(t: ^tes
 		active  = true,
 		playing = true,
 	}
-	app.soloist_client.version = 3
+	sync.atomic_store(&app.soloist_client.version, 3)
 	app_soloist_sync(&app, &frame)
 	testing.expect(t, !app.remote_control)
 	testing.expect_value(t, app.remote_probe_retries, 0)
@@ -235,4 +236,32 @@ remote_playback_interpolates_and_schedules_early_refresh :: proc(t: ^testing.T) 
 	deadline, ok := app_remote_probe_deadline(&app)
 	testing.expect(t, ok)
 	testing.expect_value(t, deadline, app.remote_refresh_at)
+
+	// Remote Player_State syncs shuffle, repeat, volume, and unified Playback_View metadata.
+	state_res := library.Result {
+		kind = .Player_State,
+		ok = true,
+		player = {
+			device_id = "phone",
+			device = "Phone",
+			playing = true,
+			volume = 65,
+			shuffle = true,
+			repeat = true,
+			uri = "spotify:track:r1",
+			title = "Remote Song",
+			artist = "Remote Band",
+			album = "Remote Album",
+			album_uri = "spotify:album:ra1",
+			duration = 180_000,
+		},
+	}
+	app.library_client.remote = state_res.player
+	app_library_result(&state_res, &app)
+	testing.expect(t, app.shuffle && app.repeat)
+	testing.expect_value(t, app.volume, f32(0.65))
+	pb := current_playback(&app)
+	testing.expect_value(t, pb.source, Playback_Source.Remote)
+	testing.expect_value(t, pb.title, "Remote Song")
+	testing.expect_value(t, pb.album_uri, "spotify:album:ra1")
 }

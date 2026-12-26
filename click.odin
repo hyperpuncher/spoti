@@ -79,12 +79,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			state_is_pinned(&app.app_state, link.uri),
 		)
 	} else if frame.right_clicked && hit("footer_metadata", frame.mouse_right) {
-		uri := app.selected
-		if app.play_index >= 0 && app.play_index < len(app.play_queue) {
-			uri = app.play_queue[app.play_index].uri
-		} else if uri == "" {
-			uri = app.app_state.last_played.track
-		}
+		uri := current_playback(app).uri
 		if uri !=
 		   "" {open_link_menu(&app.menu, frame.mouse_right, uri)} else {app.menu.open = false}
 	} else if frame.right_clicked && open_dj_menu_at(app, frame.mouse_right) {
@@ -101,7 +96,6 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			app.release_filter,
 		)
 	}
-	frame.track_selected = false
 	// Direct manipulation and popup dismissal start on mouse down; buttons,
 	// links, cards, chips and menu items activate on mouse up over the same target.
 	if frame.pressed {
@@ -196,7 +190,9 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 					} else if app.menu.track >= 0 &&
 					   app.menu.track < len(app.library_client.detail.rows) &&
 					   app.library_client.detail.rows[app.menu.track].uri != "" {
-						frame.track_selected = app_queue_detail(app, app.menu.track)
+						if app_queue_detail(app, app.menu.track) {
+							replace_string(&app.release_play_uri, "")
+						}
 					}
 				case .Song_Radio:
 					row: library.Track_Row
@@ -252,9 +248,18 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			   index == queue_item_at(app.play_index, visible.queue, release) &&
 			   index < len(app.play_queue) &&
 			   !app.play_queue[index].commentary {
-				uris := [1]string{app.play_queue[index].uri}
-				if app_start_playback(app, "", "", uris[:]) {
-					frame.track_selected = app_select_play_item(app, index)
+				item := app.play_queue[index]
+				started := false
+				if !item.queued &&
+				   (strings.has_prefix(app.queue_detail, "spotify:album:") ||
+						   strings.has_prefix(app.queue_detail, "spotify:playlist:")) {
+					started = app_start_playback(app, app.queue_detail, item.uri)
+				} else {
+					started = app_start_playback(app, "", "", collect_uris(app.play_queue[index:]))
+				}
+				if started {
+					replace_string(&app.release_play_uri, "")
+					app_note_optimistic_track(app, item)
 				}
 				app.pending_redraw = true
 			}
@@ -451,10 +456,31 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 							"",
 							collect_uris(frame.display_page.items[index:]),
 						) {
-							build_play_queue(&app.play_queue, frame.display_page.items[:])
 							replace_string(&app.queue_detail, "")
-							frame.track_selected = app_select_play_item(app, index)
-							handled = frame.track_selected
+							replace_string(&app.release_play_uri, "")
+							links: [1]library.Artist_Link
+							artist_links: []library.Artist_Link
+							if entry.first_artist != "" || entry.artist_uri != "" {
+								links[0] = {
+									name = entry.first_artist,
+									uri  = entry.artist_uri,
+								}
+								artist_links = links[:]
+							}
+							app_note_optimistic_track(
+								app,
+								{
+									uri = entry.uri,
+									name = entry.name,
+									artist = entry.subtitle,
+									album = entry.album,
+									album_uri = entry.album_uri,
+									cover = entry.image,
+									duration_ms = entry.duration_ms,
+									artist_links = artist_links,
+								},
+							)
+							handled = true
 						}
 					} else {
 						handled = open_entry_page(&app.nav_ctx, entry)
