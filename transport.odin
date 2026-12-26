@@ -279,7 +279,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 			   last.track != "" {
 				_ = app_start_playback(app, app.queue_detail, last.track)
 			} else if last.track != "" {
-				soloist.send(&app.soloist_client, .Play_Uri, last.track)
+				_ = app_start_playback(app, last.track)
 			} else {
 				soloist.send(&app.soloist_client, .Play)
 			}

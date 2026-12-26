@@ -9,7 +9,7 @@ import track "spotify/track"
 import ui "ui"
 import sdl "vendor:sdl3"
 
-PLAYBACK_FRAME_NS :: u64(1_000_000_000 / 30)
+PLAYBACK_FRAME_NS :: u64(32 * time.Millisecond)
 
 window_visible :: proc(state: ^ui.State) -> bool {
 	return sdl.GetWindowFlags(state.window) & {.HIDDEN, .MINIMIZED, .OCCLUDED} == {}
@@ -84,10 +84,9 @@ app_events :: proc(app: ^App, frame: ^Frame) -> (bool, bool) {
 		wait_ms = 40
 	}
 	now := sdl.GetTicksNS()
-	// Only steady visible playback uses 30 fps for the progress bar.
+	// Steady visible playback targets 30 fps from the last frame start.
 	if app_is_playing(app) && window_visible(&app.state) {
-		if now - app.playback_tick >= PLAYBACK_FRAME_NS {app.playback_tick = now}
-		wait_until(&wait_ms, now, max(app.last, app.playback_tick) + PLAYBACK_FRAME_NS)
+		wait_until(&wait_ms, now, app.last + PLAYBACK_FRAME_NS)
 	}
 	if deadline, ok := app_remote_probe_deadline(app); ok {wait_until(&wait_ms, now, deadline)}
 	if app.pending_play.active {

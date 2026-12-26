@@ -322,17 +322,19 @@ rounded_mask :: proc(state: ^State, radius: int, inverse: bool = false) -> ^sdl.
 		mask.used = true
 		return mask.texture
 	}
-	// The nine-grid center needs a solid strip; inverse masks need only corners.
-	side := radius * 2 + (inverse ? 0 : 2)
+	// Regular masks keep a 1 px transparent border around the 9-grid so
+	// fractional widths blend smoothly without popping at half-pixel edges.
+	side := radius * 2 + (inverse ? 0 : 4)
 	pixels := make([]u8, side * side * 4)
 	defer delete(pixels)
 	half := f32(side) / 2
 	r := f32(radius)
+	inner := f32(inverse ? 0 : 1)
 	for y in 0 ..< side {
-		dy := max(abs(f32(y) + 0.5 - half) - (half - r), 0)
+		dy := max(abs(f32(y) + 0.5 - half) - inner, 0)
 		dy2 := dy * dy
 		for x in 0 ..< side {
-			dx := max(abs(f32(x) + 0.5 - half) - (half - r), 0)
+			dx := max(abs(f32(x) + 0.5 - half) - inner, 0)
 			dist := math.sqrt(dx * dx + dy2)
 			alpha := u8(clamp(r - dist + 0.5, 0, 1) * 255 + 0.5)
 			index := (y * side + x) * 4
@@ -364,15 +366,23 @@ mask_top_corners :: proc(state: ^State, rect: sdl.FRect, radius: f32, color: sdl
 	}
 }
 
-fill_rounded :: proc(state: ^State, rect: sdl.FRect, radius: [4]f32, color: sdl.Color) {
+fill_rounded :: proc(
+	state: ^State,
+	rect: sdl.FRect,
+	radius: [4]f32,
+	color: sdl.Color,
+	subpixel_w: bool = false,
+) {
 	if rect.w <= 0 || rect.h <= 0 {return}
 	// Round edges, not sizes, so changing a bar's height keeps its bottom fixed.
-	// The mask's corners are copied at native size.
+	// Subpixel width keeps the leading edge fractional for smooth progress bars.
 	x, y := math.round(rect.x), math.round(rect.y)
-	area := sdl.FRect{x, y, math.round(rect.x + rect.w) - x, math.round(rect.y + rect.h) - y}
-	corners := int(clamp(radius[0], 0, min(area.w, area.h) / 2))
+	w := subpixel_w ? rect.x + rect.w - x : math.round(rect.x + rect.w) - x
+	h := math.round(rect.y + rect.h) - y
+	if w <= 0 || h <= 0 {return}
+	corners := int(clamp(radius[0], 0, (subpixel_w ? h : min(w, h)) / 2))
 	if max(max(radius[0], radius[1]), max(radius[2], radius[3])) <= 0 {
-		fill(state, area, color)
+		fill(state, {x, y, w, h}, color)
 		return
 	}
 	if radius[0] != radius[1] || radius[1] != radius[2] || radius[2] != radius[3] || corners <= 0 {
@@ -380,7 +390,7 @@ fill_rounded :: proc(state: ^State, rect: sdl.FRect, radius: [4]f32, color: sdl.
 		return
 	}
 	// SDL's nine-grid copy stretches only the solid middle and straight edges.
-	// One small mask per radius serves buttons, fields, and large panels.
+	// One small padded mask per radius serves buttons, fields, and progress bars.
 	texture := rounded_mask(state, corners)
 	if texture == nil {
 		draw_rounded(state, rect, radius, color)
@@ -388,8 +398,10 @@ fill_rounded :: proc(state: ^State, rect: sdl.FRect, radius: [4]f32, color: sdl.
 	}
 	_ = sdl.SetTextureColorMod(texture, color.r, color.g, color.b)
 	_ = sdl.SetTextureAlphaMod(texture, color.a)
-	r := f32(corners)
-	_ = sdl.RenderTexture9Grid(state.renderer, texture, nil, r, r, r, r, 1, &area)
+	padded := sdl.FRect{x - 1, y - 1, w + 2, h + 2}
+	r := f32(corners + 1)
+	h_border := w >= f32(corners * 2) ? r : f32(1)
+	_ = sdl.RenderTexture9Grid(state.renderer, texture, nil, h_border, h_border, r, r, 1, &padded)
 	_ = sdl.SetTextureColorMod(texture, 255, 255, 255)
 	_ = sdl.SetTextureAlphaMod(texture, 255)
 }

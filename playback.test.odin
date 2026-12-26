@@ -265,3 +265,93 @@ remote_playback_interpolates_and_schedules_early_refresh :: proc(t: ^testing.T) 
 	testing.expect_value(t, pb.title, "Remote Song")
 	testing.expect_value(t, pb.album_uri, "spotify:album:ra1")
 }
+
+@(test)
+remote_poll_reconciles_rtt_jitter_but_accepts_real_jumps :: proc(t: ^testing.T) {
+	app := App {
+		remote_control   = true,
+		remote_synced_at = 10_000_000_000,
+	}
+	app.library_client.remote = {
+		device_id = "phone",
+		uri       = "spotify:track:t1",
+		playing   = true,
+		progress  = 30_000,
+		duration  = 200_000,
+	}
+	now := u64(15_000_000_000) // predicted = 35_000 ms
+
+	// Small HTTP RTT lag on the same playing track must not snap backward.
+	lagging := library.Player_State {
+		device_id = "phone",
+		uri       = "spotify:track:t1",
+		playing   = true,
+		progress  = 34_750,
+		duration  = 200_000,
+	}
+	reconcile_remote_progress(&app, &lagging, now)
+	testing.expect_value(t, lagging.progress, 35_000)
+
+	// A real remote seek beyond the drift tolerance snaps immediately.
+	sought := lagging
+	sought.progress = 90_000
+	reconcile_remote_progress(&app, &sought, now)
+	testing.expect_value(t, sought.progress, 90_000)
+
+	// Pausing or changing tracks adopts the server position directly.
+	paused := lagging
+	paused.playing = false
+	paused.progress = 34_750
+	reconcile_remote_progress(&app, &paused, now)
+	testing.expect_value(t, paused.progress, 34_750)
+
+	next_track := lagging
+	next_track.uri = "spotify:track:t2"
+	next_track.progress = 120
+	reconcile_remote_progress(&app, &next_track, now)
+	testing.expect_value(t, next_track.progress, 120)
+}
+
+@(test)
+play_start_suppresses_stale_activation_position_until_playback_starts :: proc(t: ^testing.T) {
+	app: App
+	app_begin_play_start(&app, 100_000)
+
+	// Activation restores the previous session's paused timestamp (0:21); keep 0:00.
+	stale_paused := soloist.Playback_State {
+		active = true,
+		playing = false,
+		position_ms = 21_000,
+		timestamp_ms = 100_200,
+		track = {uri = "spotify:track:t1", duration_ms = 152_000},
+	}
+	testing.expect_value(
+		t,
+		app_resolve_displayed_ms(&app, stale_paused, true, true, false, 100_250),
+		0,
+	)
+
+	// Pending play holds 0:00 even if activation reports an active playing session.
+	app.pending_play.active = true
+	stale_playing := stale_paused
+	stale_playing.playing = true
+	testing.expect_value(
+		t,
+		app_resolve_displayed_ms(&app, stale_playing, true, false, false, 100_300),
+		0,
+	)
+	app.pending_play.active = false
+
+	// Once the requested track starts playing from 0:00, release immediately.
+	started := stale_paused
+	started.playing = true
+	started.position_ms = 0
+	started.timestamp_ms = 100_400
+	started.speed = 1
+	testing.expect_value(
+		t,
+		app_resolve_displayed_ms(&app, started, true, false, false, 100_520),
+		120,
+	)
+	testing.expect_value(t, app.play_start_until_ms, i64(0))
+}

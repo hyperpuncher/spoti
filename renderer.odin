@@ -204,6 +204,7 @@ render :: proc(
 				{box.x, box.y, box.width, box.height},
 				{radius.topLeft, radius.topRight, radius.bottomRight, radius.bottomLeft},
 				{u8(color.r), u8(color.g), u8(color.b), u8(color.a)},
+				subpixel_w = command.id == clay.ID("seek_progress").id,
 			)
 		case .Image:
 			key := u64(uintptr(command.renderData.image.imageData))

@@ -95,6 +95,7 @@ app_advance_pending_play :: proc(app: ^App, now_ns: u64 = 0) {
 	if !app.pending_play.active {return}
 	now := now_ns != 0 ? now_ns : sdl.GetTicksNS()
 	if app.soloist_device_id != "" {
+		app_begin_play_start(app)
 		_ = library.play_context(
 			&app.library_client,
 			app.soloist_device_id,
@@ -279,6 +280,21 @@ app_is_playing :: proc(app: ^App) -> bool {
 	return app.remote_control ? app.library_client.remote.playing : app_soloist_playing(app)
 }
 
+REMOTE_DRIFT_TOLERANCE_MS :: 1200
+
+// Keep the local monotonic clock across periodic Web API polls when the same
+// remote track stays within normal HTTP round-trip jitter.
+reconcile_remote_progress :: proc(app: ^App, incoming: ^library.Player_State, now_ns: u64) {
+	prev := app.library_client.remote
+	if !app.remote_control || app.remote_synced_at == 0 {return}
+	if !prev.playing || !incoming.playing {return}
+	if prev.uri == "" || incoming.uri != prev.uri || incoming.device_id != prev.device_id {return}
+	predicted := app_remote_position_ms(app, now_ns)
+	if abs(incoming.progress - predicted) <= REMOTE_DRIFT_TOLERANCE_MS {
+		incoming.progress = predicted
+	}
+}
+
 app_remote_position_ms :: proc(app: ^App, now_ns: u64 = 0) -> int {
 	remote := app.library_client.remote
 	pos := remote.progress
@@ -347,6 +363,7 @@ app_start_playback :: proc(
 		)
 	}
 	if app_soloist_ready(app) {
+		app_begin_play_start(app)
 		if len(uris) == 0 && offset_uri == "" && context_uri != "" {
 			soloist.send(&app.soloist_client, .Play_Uri, context_uri)
 			return true
@@ -552,7 +569,7 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 	}
 	if st.active {
 		if !app.seek_dragging {
-			now_ms := time.to_unix_nanoseconds(time.now()) / 1_000_000
+			now_ms := now_unix_ms()
 			track_changed := changed && st.track.uri != prev_track
 			app.displayed_ms = app_resolve_displayed_ms(
 				app,
@@ -595,6 +612,7 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 		}
 	} else if changed && prev_active {
 		app.seek_pending_until_ms = 0
+		app.play_start_until_ms = 0
 		app.remote_probe_retries = REMOTE_HANDOFF_RETRIES
 		app_probe_remote(app)
 		frame.redraw = true
@@ -602,7 +620,21 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 }
 
 SEEK_PENDING_WINDOW_MS :: i64(1500)
+PLAY_START_WINDOW_MS :: i64(2500)
 SEEK_CONFIRM_TOLERANCE_MS :: 2000
+
+now_unix_ms :: proc() -> i64 {
+	return time.to_unix_nanoseconds(time.now()) / i64(time.Millisecond)
+}
+
+// Hold the progress bar at 0:00 while starting a new local track so activating
+// Soloist does not flash the previous Spotify Connect session's timestamp.
+app_begin_play_start :: proc(app: ^App, now_ms: i64 = 0) {
+	at_ms := now_ms > 0 ? now_ms : now_unix_ms()
+	app.displayed_ms = 0
+	app.seek_pending_until_ms = 0
+	app.play_start_until_ms = at_ms + PLAY_START_WINDOW_MS
+}
 
 // Hold the clicked seek position briefly so the progress bar does not snap
 // back to the pre-seek snapshot while Soloist processes the WebSocket seek.
@@ -612,8 +644,9 @@ app_begin_optimistic_seek :: proc(app: ^App, position: int, now_ms: i64 = 0) {
 		app.remote_synced_at = sdl.GetTicksNS()
 		return
 	}
-	at_ms := now_ms > 0 ? now_ms : time.to_unix_nanoseconds(time.now()) / 1_000_000
+	at_ms := now_ms > 0 ? now_ms : now_unix_ms()
 	app.displayed_ms = position
+	app.play_start_until_ms = 0
 	app.seek_pending_ms = position
 	app.seek_pending_at_ms = at_ms
 	app.seek_pending_until_ms = at_ms + SEEK_PENDING_WINDOW_MS
@@ -627,8 +660,17 @@ app_resolve_displayed_ms :: proc(
 	changed, track_changed, prev_playing: bool,
 	now_ms: i64,
 ) -> int {
+	if app.pending_play.active {return 0}
+	live := soloist.current_position_ms_at(st, now_ms)
+	if app.play_start_until_ms != 0 {
+		if (st.playing && live <= SEEK_CONFIRM_TOLERANCE_MS) || now_ms >= app.play_start_until_ms {
+			app.play_start_until_ms = 0
+		} else {
+			return 0
+		}
+	}
 	if app.seek_pending_until_ms == 0 {
-		return soloist.current_position_ms_at(st, now_ms)
+		return live
 	}
 	if track_changed || now_ms >= app.seek_pending_until_ms {
 		app.seek_pending_until_ms = 0
@@ -650,7 +692,6 @@ app_resolve_displayed_ms :: proc(
 	optimistic.timestamp_ms = app.seek_pending_at_ms
 	if optimistic.playing && optimistic.speed <= 0 {optimistic.speed = 1}
 	expected := soloist.current_position_ms_at(optimistic, now_ms)
-	live := soloist.current_position_ms_at(st, now_ms)
 	if changed &&
 	   st.timestamp_ms >= app.seek_pending_at_ms - 50 &&
 	   abs(live - expected) <= SEEK_CONFIRM_TOLERANCE_MS {
@@ -673,6 +714,7 @@ app_library_result :: proc(result: ^library.Result, user_data: rawptr) {
 		}
 		app.seek_dragging = false
 		app.seek_pending_until_ms = 0
+		app.play_start_until_ms = 0
 		app.remote_control = true
 		app.remote_probe_retries = REMOTE_HANDOFF_RETRIES
 		app_probe_remote(app)
@@ -698,7 +740,9 @@ app_library_result :: proc(result: ^library.Result, user_data: rawptr) {
 		}
 	case .Player_State:
 		if result.ok {
-			app.remote_synced_at = sdl.GetTicksNS()
+			now := sdl.GetTicksNS()
+			reconcile_remote_progress(app, &result.player, now)
+			app.remote_synced_at = now
 			device := result.player
 			if !app_soloist_active(app) {
 				is_soloist :=

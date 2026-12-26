@@ -776,7 +776,7 @@ player_bar :: proc(
 					},
 					) {
 						if view.progress > 0 {
-							clay.UI()(
+							clay.UI(clay.ID("seek_progress"))(
 							{
 								layout = {
 									sizing = {

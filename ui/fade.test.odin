@@ -87,13 +87,39 @@ rounded_controls_have_level_edges_and_symmetric_corners :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, partial, "curves must have antialiased pixels")
 	// Changing a bar's height must not move its fractional bottom edge.
+	pitch := int(surface.pitch)
 	for height in ([]f32{6.25, 6.75}) {
 		_ = sdl.SetRenderDrawColor(renderer, 0, 0, 0, 255)
 		_ = sdl.RenderClear(renderer)
 		fill_rounded(&state, {4, 16.25 - height, 4, height}, {2, 2, 2, 2}, {255, 255, 255, 255})
 		_ = sdl.RenderPresent(renderer)
-		testing.expect(t, pixels[15 * int(surface.pitch) + 6 * 4] > 0)
-		testing.expect_value(t, pixels[16 * int(surface.pitch) + 6 * 4], 0)
+		testing.expect(t, pixels[15 * pitch + 6 * 4] > 0)
+		testing.expect_value(t, pixels[16 * pitch + 6 * 4], 0)
+	}
+	// Regular masks keep a 1 px transparent ring so subpixel fills do not pop.
+	mask := rounded_mask(&state, 2)
+	if testing.expect(t, mask != nil) {
+		testing.expect_value(t, mask.w, i32(8))
+		_ = sdl.SetRenderDrawColor(renderer, 0, 0, 0, 255)
+		_ = sdl.RenderClear(renderer)
+		dst := sdl.FRect{0, 0, 8, 8}
+		_ = sdl.RenderTexture(renderer, mask, nil, &dst)
+		_ = sdl.RenderPresent(renderer)
+		for i in 0 ..< 8 {
+			testing.expect_value(t, pixels[0 * pitch + i * 4], u8(0))
+			testing.expect_value(t, pixels[7 * pitch + i * 4], u8(0))
+			testing.expect_value(t, pixels[i * pitch + 0 * 4], u8(0))
+			testing.expect_value(t, pixels[i * pitch + 7 * 4], u8(0))
+		}
+		testing.expect_value(t, pixels[3 * pitch + 3 * 4], u8(255))
+	}
+	for w in ([]f32{0.5, 20.5}) {
+		_ = sdl.SetRenderDrawColor(renderer, 0, 0, 0, 255)
+		_ = sdl.RenderClear(renderer)
+		fill_rounded(&state, {4, 4, w, 4}, {2, 2, 2, 2}, {255, 255, 255, 255}, subpixel_w = true)
+		_ = sdl.RenderPresent(renderer)
+		testing.expect_value(t, pixels[3 * pitch + 5 * 4], u8(0))
+		testing.expect_value(t, pixels[8 * pitch + 5 * 4], u8(0))
 	}
 }
 

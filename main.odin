@@ -636,9 +636,9 @@ App :: struct {
 	seek_pending_ms:       int,
 	seek_pending_at_ms:    i64,
 	seek_pending_until_ms: i64,
+	play_start_until_ms:   i64,
 	displayed_ms:          int,
 	last:                  u64,
-	playback_tick:         u64, // last 30 fps playback wake
 	first_frame:           bool,
 	running:               bool,
 	width:                 c.int,
