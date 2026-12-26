@@ -8,7 +8,7 @@ install Odin `dev-2026-12a` or newer, `just`, and the platform build tools. Geis
 | --- | --- | --- | --- |
 | SDL3 | system package | `brew install sdl3` | included with Odin |
 | text | pango + Cairo | system CoreText + CoreGraphics | system DirectWrite + Direct2D |
-| libcurl | system package | `brew install curl` | included with Odin |
+| libcurl | system package | system `libcurl` | included with Odin |
 | SDL3_image | system package | `brew install sdl3_image` | included with Odin |
 | credential store | libsecret | system Keychain | system Credential Manager |
 | MPRIS | libsystemd | not used | not used |
@@ -40,16 +40,16 @@ just test-ui-asan
 odin test . -define:ODIN_TEST_THREADS=1 -sanitize:address
 ```
 
-on macOS, pass the Homebrew curl library path to direct `odin` commands. Linux can type-check macOS with `odin check . -target:darwin_arm64`, though native linking and runtime checks still require the target OS.
+Linux can type-check macOS with `odin check . -target:darwin_arm64`, though native linking and runtime checks still require the target OS.
 
 ## curl and linker flags
 
-Soloist's local WebSocket control API uses libcurl's WebSocket API (curl 7.86+ with `ws`/`wss`). Linux uses the system libcurl; macOS uses Homebrew curl (configured automatically by `justfile`); Windows uses Odin's bundled static curl. `SPOTI_LINKER_FLAGS` overrides native library linker flags.
+HTTPS requests use libcurl (system libcurl on Linux and macOS; Odin's bundled static curl on Windows). Soloist's local loopback WebSocket (`ws://127.0.0.1:<port>`) runs in pure Odin over `core:net`, so libcurl does not need WebSocket support. `SPOTI_LINKER_FLAGS` overrides native library linker flags.
 
 ## CI and packaging
 
 - **Linux**: `.deb` packages (`amd64`/`arm64`) for Debian 13+ / Ubuntu 26.04+, plus thin AppImages (`x86_64`/`aarch64`) built on Ubuntu 24.04 (glibc 2.39+) bundling SDL3, SDL3_image, and libcurl.
-- **macOS**: ad-hoc signed (not notarized) `spoti.app` on Apple Silicon (macOS 26+). tagged releases update the Homebrew cask in `hyperpuncher/homebrew-tap` (requires `GH_PAT`). manual archives need `brew install curl sdl3 sdl3_image`.
+- **macOS**: ad-hoc signed (not notarized) `spoti.app` on Apple Silicon (macOS 26+). tagged releases update the Homebrew cask in `hyperpuncher/homebrew-tap` (requires `GH_PAT`). manual archives need `brew install sdl3 sdl3_image`.
 - **Windows**: zip archive with binary, assets, and SDL/WebP DLLs.
 
 ## runtime settings and shortcuts

@@ -7,9 +7,9 @@ export MSYS_NO_PATHCONV := "1"
 exe := if os() == "windows" { ".exe" } else { "" }
 pkg_arch := if arch() == "x86_64" { "x64" } else if arch() == "aarch64" { "arm64" } else { error("unsupported arch: " + arch()) }
 vet_flags := "-vet -vet-cast -vet-style -vet-semicolon -vet-tabs -vet-atomic-access"
-# Native library paths. macOS uses Homebrew curl for WebSockets.
+# Native library paths. macOS links Homebrew sdl3 and sdl3_image with system libcurl.
 # SPOTI_LINKER_FLAGS overrides these.
-linker_flags := env("SPOTI_LINKER_FLAGS", if os() == "macos" { "-L$(brew --prefix curl)/lib -L$(brew --prefix)/lib" } else { "" })
+linker_flags := env("SPOTI_LINKER_FLAGS", if os() == "macos" { "-L$(brew --prefix)/lib" } else { "" })
 extra_linker_flags := if linker_flags == "" { "" } else { '-extra-linker-flags:"' + linker_flags + '"' }
 release_linker_flags := if os() == "linux" { if linker_flags == "" { '-extra-linker-flags:"-s"' } else { '-extra-linker-flags:"' + linker_flags + ' -s"' } } else { extra_linker_flags }
 release_flags := "-o:speed -source-code-locations:filename" + if os() == "linux" { " -no-rpath" } else { "" }

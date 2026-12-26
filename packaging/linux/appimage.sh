@@ -2,8 +2,8 @@
 set -eu
 umask 022
 # Thin AppImage: reuses install.sh and bundles only SDL3, SDL3_image, and
-# libcurl (with private static OpenSSL and WebSockets) so host GPU drivers,
-# Wayland, PipeWire, and system libraries remain native.
+# libcurl (with private static OpenSSL) so host GPU drivers, Wayland, and
+# system libraries remain native.
 out=${1:?output .AppImage path required}
 deps=${2:-build/appimage-deps}
 

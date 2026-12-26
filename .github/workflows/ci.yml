@@ -109,7 +109,7 @@ jobs:
                   sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
                   pkgs=(clang just squashfs-tools desktop-file-utils libpango1.0-dev libcairo2-dev libsecret-1-dev libsystemd-dev fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji)
                   if [ "${{ steps.deps-cache.outputs.cache-hit }}" != "true" ]; then
-                    pkgs+=(pkg-config cmake ninja-build make perl libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev libegl-dev libgles2-mesa-dev libgl-dev libdrm-dev libgbm-dev libpipewire-0.3-dev libpulse-dev libasound2-dev libdbus-1-dev libudev-dev zlib1g-dev)
+                    pkgs+=(pkg-config cmake ninja-build make perl libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev libegl-dev libgles2-mesa-dev libgl-dev libdrm-dev libgbm-dev libdbus-1-dev zlib1g-dev)
                   fi
                   sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends "${pkgs[@]}"
             - name: prepare bundled AppImage dependencies
@@ -171,7 +171,7 @@ jobs:
                   persist-credentials: false
             - name: install Homebrew packages
               timeout-minutes: 10
-              run: brew install just sdl3 sdl3_image curl
+              run: brew install just sdl3 sdl3_image
             - name: setup Odin
               timeout-minutes: 10
               uses: laytan/setup-odin@v2

@@ -1,9 +1,9 @@
 #!/bin/sh
 set -eu
 
-# Build the three libraries missing or too old on Ubuntu 24.04 (SDL3,
-# SDL3_image with static libwebp, and libcurl with WebSockets + static OpenSSL)
-# and fetch the static FUSE3 AppImage type2-runtime.
+# Build the three portable AppImage libraries (SDL3, SDL3_image with static
+# libwebp, and unversioned libcurl with static OpenSSL) and fetch the static
+# FUSE3 AppImage type2-runtime.
 prefix=${1:-build/appimage-deps}
 mkdir -p "$prefix"
 prefix=$(CDPATH='' cd -- "$prefix" && pwd)
@@ -37,7 +37,7 @@ CURL_TAG=curl-8_24_0
 CURL_SHA=fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174
 RUNTIME_RELEASE=20251108
 
-stamp="v2|$arch|$SDL_VERSION|$SDL_IMAGE_VERSION|$WEBP_VERSION|$OPENSSL_VERSION|$CURL_VERSION|$RUNTIME_RELEASE"
+stamp="v3|$arch|$SDL_VERSION|$SDL_IMAGE_VERSION|$WEBP_VERSION|$OPENSSL_VERSION|$CURL_VERSION|$RUNTIME_RELEASE"
 if [ -f "$prefix/.stamp" ] && [ "$(cat "$prefix/.stamp")" = "$stamp" ] &&
 	[ -x "$prefix/runtime" ] &&
 	[ -f "$prefix/lib/libSDL3.so.0" ] &&
@@ -101,7 +101,7 @@ tar -xzf "$work/libwebp.tar.gz" -C "$work"
 tar -xzf "$work/openssl.tar.gz" -C "$work"
 tar -xJf "$work/curl.tar.xz" -C "$work"
 
-# SDL3: native Wayland + audio/GPU backends loaded dynamically from the host.
+# SDL3: native Wayland video + renderer only (Soloist owns audio output).
 cmake -S "$work/SDL3-$SDL_VERSION" -B "$work/build-sdl3" -G Ninja \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DCMAKE_INSTALL_PREFIX="$prefix" \
@@ -111,17 +111,21 @@ cmake -S "$work/SDL3-$SDL_VERSION" -B "$work/build-sdl3" -G Ninja \
 	-DSDL_TEST_LIBRARY=OFF \
 	-DSDL_TESTS=OFF \
 	-DSDL_EXAMPLES=OFF \
+	-DSDL_AUDIO=OFF \
+	-DSDL_CAMERA=OFF \
+	-DSDL_JOYSTICK=OFF \
+	-DSDL_HAPTIC=OFF \
+	-DSDL_HIDAPI=OFF \
+	-DSDL_POWER=OFF \
+	-DSDL_SENSOR=OFF \
+	-DSDL_DIALOG=OFF \
+	-DSDL_TRAY=OFF \
+	-DSDL_NOTIFICATION=OFF \
 	-DSDL_X11=OFF \
 	-DSDL_WAYLAND=ON \
 	-DSDL_WAYLAND_SHARED=ON \
 	-DSDL_WAYLAND_LIBDECOR=ON \
-	-DSDL_WAYLAND_LIBDECOR_SHARED=ON \
-	-DSDL_PIPEWIRE=ON \
-	-DSDL_PIPEWIRE_SHARED=ON \
-	-DSDL_PULSEAUDIO=ON \
-	-DSDL_PULSEAUDIO_SHARED=ON \
-	-DSDL_ALSA=ON \
-	-DSDL_ALSA_SHARED=ON
+	-DSDL_WAYLAND_LIBDECOR_SHARED=ON
 cmake --build "$work/build-sdl3" --parallel "$jobs"
 cmake --install "$work/build-sdl3"
 
@@ -174,7 +178,8 @@ cmake --install "$work/build-sdl3-image"
 	make install_sw
 )
 
-# libcurl: HTTP/HTTPS + WebSockets with private static OpenSSL and host libz.
+# libcurl: HTTP/HTTPS with private static OpenSSL and host libz (unversioned
+# symbols avoid CURL_OPENSSL_4 vs CURL_4 mismatches across Linux distros).
 cmake -S "$work/curl-$CURL_VERSION" -B "$work/build-curl" -G Ninja \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DCMAKE_INSTALL_PREFIX="$prefix" \
@@ -192,7 +197,7 @@ cmake -S "$work/curl-$CURL_VERSION" -B "$work/build-curl" -G Ninja \
 	-DHTTP_ONLY=ON \
 	-DCURL_DISABLE_LDAP=ON \
 	-DCURL_DISABLE_LDAPS=ON \
-	-DCURL_DISABLE_WEBSOCKETS=OFF \
+	-DCURL_DISABLE_WEBSOCKETS=ON \
 	-DCURL_USE_PKGCONFIG=OFF \
 	-DCURL_USE_OPENSSL=ON \
 	-DOPENSSL_ROOT_DIR="$work/ssl" \
