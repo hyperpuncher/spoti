@@ -418,10 +418,6 @@ library_card :: proc(
 	}
 }
 
-// Full sort labels fit beside the tabs past this sidebar width;
-// narrower sidebars show the sort icon alone on the same line.
-SORT_LABEL_MIN_WIDTH :: 420
-
 sort_button :: proc(
 	textures: ^Textures,
 	app_state: ^State,
@@ -431,14 +427,104 @@ sort_button :: proc(
 ) {
 	_ = hover(clay.ID("sort_button"))
 	if clay.UI(clay.ID("sort_button"))(
-	{layout = {childGap = u16(6 * d), childAlignment = {y = .Center}}},
+	{
+		layout = {
+			sizing = {width = clay.SizingFit(), height = clay.SizingFixed(32 * d)},
+			childGap = u16(6 * d),
+			childAlignment = {y = .Center},
+		},
+	},
 	) {
 		icon_element(textures, "list-sort-descending", .Muted, 15 * d)
 		if label {
 			clay.Text(
 				sort_name(app_state.sort[active]),
-				{fontId = FONT_MEDIUM, fontSize = FONT_BODY, textColor = theme.muted},
+				{
+					fontId = FONT_MEDIUM,
+					fontSize = FONT_BODY,
+					textColor = theme.muted,
+					wrapMode = .None,
+				},
 			)
+		}
+	}
+}
+
+measured_text_width :: proc(ui_state: ^ui.State, text: string, size, font: u16, d: f32) -> f32 {
+	if len(text) == 0 {return 0}
+	if ui_state != nil {return hero_text_width(ui_state, text, size, font)}
+	return f32(len(text)) * f32(size) * 0.5 * d
+}
+
+sidebar_tabs :: proc(
+	textures: ^Textures,
+	app_state: ^State,
+	ui_state: ^ui.State,
+	tabs: []library.Kind,
+	labels: []string,
+	active: library.Kind,
+	searching: bool,
+	row_width, d: f32,
+) {
+	gap_px := u16(8 * d)
+	gap := f32(gap_px)
+	chip_pad := f32(u16(14 * d)) * 2
+	sort_icon_w := searching ? f32(0) : 15 * d
+	sort_full_w := f32(0)
+	if !searching {
+		label_w := measured_text_width(
+			ui_state,
+			sort_name(app_state.sort[active]),
+			FONT_BODY,
+			FONT_MEDIUM,
+			d,
+		)
+		sort_full_w = sort_icon_w + f32(u16(6 * d)) + label_w
+	}
+	if clay.UI()(
+	{
+		layout = {
+			layoutDirection = .TopToBottom,
+			sizing = {width = clay.SizingGrow()},
+			childGap = gap_px,
+		},
+	},
+	) {
+		row_start := 0
+		for row_start < len(tabs) {
+			is_first := row_start == 0
+			// The trailing SizingGrow spacer adds a second childGap before sort_button.
+			limit := is_first && !searching ? max(0, row_width - sort_icon_w - 2 * gap) : row_width
+			row_end := row_start
+			used := f32(0)
+			for row_end < len(tabs) {
+				w :=
+					measured_text_width(ui_state, labels[row_end], FONT_BODY, FONT_MEDIUM, d) +
+					chip_pad
+				next := row_end == row_start ? w : used + gap + w
+				if row_end > row_start && next > limit {break}
+				used = next
+				row_end += 1
+			}
+			if clay.UI()(
+			{
+				layout = {
+					sizing = {width = clay.SizingGrow()},
+					childGap = gap_px,
+					childAlignment = {y = .Center},
+				},
+			},
+			) {
+				for index in row_start ..< row_end {
+					chip(labels[index], u32(index), active == tabs[index], d)
+				}
+				if is_first && !searching {
+					if clay.UI()({layout = {sizing = {width = clay.SizingGrow()}}}) {}
+					show_label := used + 2 * gap + sort_full_w <= row_width
+					sort_button(textures, app_state, active, show_label, d)
+				}
+			}
+			row_start = row_end
 		}
 	}
 }
@@ -478,23 +564,17 @@ sidebar :: proc(
 		cornerRadius = clay.CornerRadius{topRight = 12 * d, bottomRight = 12 * d},
 	},
 	) {
-		if clay.UI()(
-		{
-			layout = {
-				sizing = {width = clay.SizingGrow()},
-				childGap = u16(8 * d),
-				childAlignment = {y = .Center},
-			},
-		},
-		) {
-			for kind, index in tabs {
-				chip(labels[index], u32(index), active == kind, d)
-			}
-			if !searching {
-				if clay.UI()({layout = {sizing = {width = clay.SizingGrow()}}}) {}
-				sort_button(textures, app_state, active, width >= SORT_LABEL_MIN_WIDTH, d)
-			}
-		}
+		sidebar_tabs(
+			textures,
+			app_state,
+			ui_state,
+			tabs,
+			labels,
+			active,
+			searching,
+			(width - 36) * d,
+			d,
+		)
 		if searching {
 			status := ""
 			if client.search_loading {

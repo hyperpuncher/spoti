@@ -273,6 +273,7 @@ chip :: proc(
 				fontId = FONT_MEDIUM,
 				fontSize = FONT_BODY,
 				textColor = active ? theme.bg : theme.text,
+				wrapMode = .None,
 			},
 		)
 	}

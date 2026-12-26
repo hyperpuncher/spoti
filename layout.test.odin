@@ -994,3 +994,95 @@ fx_test_layout :: proc(fx: ^Button_Fx_Ctx, d: f32) {
 		nil,
 	)
 }
+
+@(test)
+sidebar_tabs_wrap_and_sort_collapses_to_icon :: proc(t: ^testing.T) {
+	errors := 0
+	density: f32 = 1
+	memory := layout_test_init(&density, &errors, {1280, 820})
+	defer {clay.SetCurrentContext(nil); delete(memory)}
+
+	client: library.Client
+	client.state = .Ready
+	client.detail.id = "selected"
+	client.detail.name = "Album"
+	client.detail.ready = true
+	textures := Textures {
+		by_key = make(map[u64]^sdl.Texture),
+	}
+	fake_icon: sdl.Texture
+	textures.by_key[icon_key("list-sort-descending")] = &fake_icon
+	defer {delete(textures.by_key); delete(textures.requested)}
+	app_state: State
+	anims := make(map[u32]Button_Fx)
+	defer delete(anims)
+	fx := Button_Fx_Ctx {
+		anims = &anims,
+	}
+	clay.UpdateScrollContainers(false, {}, 0)
+
+	// Search mode at SIDEBAR_MIN wraps the 4th tab onto a second row inside sidebar bounds.
+	_, _ = layout(
+		{button = "pause", search_mode = true, search_kind = .Tracks},
+		&client,
+		&app_state,
+		.Playlists,
+		&textures,
+		&fx,
+		SIDEBAR_MIN,
+		1280,
+		820,
+		26,
+		0,
+		1,
+		nil,
+	)
+	first := clay.GetElementData(clay.ID("chip", 0)).boundingBox
+	tracks := clay.GetElementData(clay.ID("chip", 3)).boundingBox
+	testing.expect(t, tracks.y > first.y)
+	for i in u32(0) ..< 4 {
+		box := clay.GetElementData(clay.ID("chip", i)).boundingBox
+		testing.expect(t, box.x + box.width <= SIDEBAR_MIN - 17)
+	}
+
+	// Library mode collapses sort label to icon at narrow widths and shows label when wide.
+	_, _ = layout(
+		{button = "pause"},
+		&client,
+		&app_state,
+		.Albums,
+		&textures,
+		&fx,
+		SIDEBAR_MIN,
+		1280,
+		820,
+		26,
+		0,
+		1,
+		nil,
+	)
+	narrow_sort := clay.GetElementData(clay.ID("sort_button")).boundingBox
+	testing.expect_value(t, narrow_sort.width, f32(15))
+	testing.expect(t, narrow_sort.height <= 32)
+	testing.expect(t, narrow_sort.x + narrow_sort.width <= SIDEBAR_MIN - 17)
+
+	_, _ = layout(
+		{button = "pause"},
+		&client,
+		&app_state,
+		.Albums,
+		&textures,
+		&fx,
+		520,
+		1280,
+		820,
+		26,
+		0,
+		1,
+		nil,
+	)
+	wide_sort := clay.GetElementData(clay.ID("sort_button")).boundingBox
+	testing.expect(t, wide_sort.width > narrow_sort.width + 40)
+	testing.expect(t, wide_sort.height <= 32)
+	testing.expect_value(t, errors, 0)
+}
