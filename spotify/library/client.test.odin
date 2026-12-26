@@ -258,7 +258,6 @@ failed_worker_requests_keep_owned_identity_and_finish_once :: proc(t: ^testing.T
 			id            = strings.clone("page"),
 			query         = strings.clone("query"),
 			cursor        = strings.clone("cursor"),
-			account       = strings.clone("account"),
 			command_state = strings.clone("context"),
 			serial        = 7,
 			playlist_id   = strings.clone("playlist"),

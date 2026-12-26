@@ -28,10 +28,10 @@ library pages and details each own a heap-allocated `core:mem/virtual` arena con
 
 Web API and session approvals are separate. the official OpenAPI schema is the authority for public endpoints; deprecated operations are rejected.
 
-- **Web API**: albums, artists (including albums, singles, and compilations), saved songs, search, Connect devices/transfer/commands, and library membership writes (`/me/library`, `/playlists/{id}/items`).
-- **session grant**: native decorated rootlist (including Spotify-made playlists), playlist items and desktop banners, `queryArtistOverview` (artist banner, monthly listeners, popular play counts), album play counts, `queryWhatsNewFeed`, and radio.
+- **Web API**: library fallbacks (`/me/playlists`, `/me/albums`, `/me/following`), artist discographies (albums, singles, compilations), saved songs, search, Connect devices/transfer/commands, and library membership writes (`/me/library`, `/playlists/{id}/items`).
+- **session grant**: Pathfinder `libraryV3` for Playlists, Albums, and Artists (server-sorted by **Recently added** or **Recents**, zero Web API quota), playlist items and desktop banners, `queryArtistOverview`, album play counts, `queryWhatsNewFeed`, and radio.
 
-GraphQL responses can return errors with HTTP 200; validate payloads before caching and retain fallbacks on failure. native rootlist offsets count folder markers as well as playlists, so native requests carry their account name and never mix offsets with Web API pagination. playlist date-added timestamps belong to occurrences, not track IDs.
+GraphQL responses can return errors with HTTP 200; validate payloads before caching and retain Web API fallbacks on failure. `libraryV3` pagination carries `native = true` so offsets never mix with Web API pagination. playlist date-added timestamps belong to occurrences, not track IDs.
 
 ## playback and Connect
 

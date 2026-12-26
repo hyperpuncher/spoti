@@ -54,14 +54,16 @@ Request :: struct {
 	offset:        int,
 	group:         Album_Group, // More; which artist section to page
 	cursor:        string, // Index; worker frees
-	account:       string, // Index; native rootlist account, worker frees
+	order:         Index_Order, // Index; Pathfinder libraryV3 sort order
+	native:        bool, // Index; continue Pathfinder libraryV3 pagination
 	source:        Source,
 	id:            string, // Detail, More; worker frees
 	query:         string, // Search; worker frees
 	serial:        u64, // Search; echoes back so stale results are dropped
 	liked:         bool, // Like; the membership to set
 	saved:         bool, // Detail; the preview already knows the membership
-	refresh:       bool, // Index; a revalidation that replaces the page
+	refresh:       bool, // Index; a revalidation that bypasses fresh cache and replaces the page
+	replace:       bool, // Index; replaces the page on sort switch while still allowing fresh cache
 	revision:      string, // More; playlist4 revision for exact cache reuse, worker frees
 	playlist_id:   string, // Add/Remove_From_Playlist; worker frees
 	playlist_name: string, // Add/Remove_From_Playlist; worker frees, echoed for the toast
@@ -113,6 +115,7 @@ Client :: struct {
 	pages:                 [Kind]Page,
 	pending:               [Kind]bool,
 	pages_dirty:           [Kind]bool, // index changes to sort before layout
+	index_order:           [Kind]Index_Order,
 	detail:                Detail,
 	prev_detail:           Detail, // last page left, with its rows; instant back-nav
 	prev_at:               time.Time,
@@ -209,7 +212,6 @@ run :: proc(pointer: rawptr) {
 
 free_request :: proc(request: Request) {
 	delete(request.cursor)
-	delete(request.account)
 	delete(request.id)
 	delete(request.query)
 	delete(request.playlist_id)
@@ -403,26 +405,26 @@ handle :: proc(
 	}
 	#partial switch request.kind {
 	case .Index:
-		if request.list == .Playlists && (request.offset == 0 || request.account != "") {
-			if request.account == "" {
-				if id, _, ok := fetch_me(access, reuse); ok {delete(id)}
-			}
-			result.page, result.status, result.ok = read_session_rootlist(
+		if request.list != .Tracks && (request.offset == 0 || request.native) {
+			result.page, result.status, result.ok = read_session_library(
 				client,
 				streaming,
 				request,
 				reuse,
+				&result.retry_after,
 			)
 			log.debugf(
-				"library rootlist offset=%d status=%d ok=%v rows=%d",
+				"library v3 kind=%v order=%v offset=%d status=%d ok=%v rows=%d",
+				request.list,
+				request.order,
 				request.offset,
 				result.status,
 				result.ok,
 				len(result.page.items),
 			)
 		}
-		// Never mix native rootlist offsets with Web API offsets.
-		if !result.ok && request.account == "" {
+		// Never mix libraryV3 offsets with Web API offsets.
+		if !result.ok && !request.native {
 			// request.refresh replaces the UI snapshot, not fresh cached API bodies.
 			result.page, result.status, result.ok = fetch_index(
 				access,
@@ -536,6 +538,9 @@ handle :: proc(
 				address := index_address(kind)
 				defer delete(address)
 				cache_remove("api", address)
+				for order in Index_Order {
+					cache_remove("api", library_v3_cache_key(kind, order, 0))
+				}
 			}
 		}
 	case .More:
@@ -664,7 +669,7 @@ free_result :: proc(result: Result) {
 	free_player_state(local.player)
 }
 
-start :: proc(client: ^Client) -> (ok: bool) {
+start :: proc(client: ^Client, orders: [Kind]Index_Order = {}) -> (ok: bool) {
 	if client.worker != nil {return true}
 	cache_init()
 	client.cancel, client.failed = false, false
@@ -709,27 +714,18 @@ start :: proc(client: ^Client) -> (ok: bool) {
 	}
 	log.info("library and cover workers started")
 	client.state = .Authorizing
+	client.index_order = orders
 	client.remaining_initial = 3
 	for kind in ([]Kind{Kind.Playlists, Kind.Albums, Kind.Artists}) {
 		// Paint the cached source, then let the worker replace the snapshot.
-		// Fresh Web API pages stay cached; native rootlist still revalidates.
-		// A Web API playlist snapshot must not precede the native rootlist.
-		page: Page
-		cached := false
-		if kind == .Playlists {
-			page, cached = cached_rootlist()
-		} else {
-			page, _, cached = fetch_index("", kind, cache_only = true)
-		}
-		if cached {
-			destination := &client.pages[kind]
-			free_page(destination)
-			destination^ = page
-			if kind == .Playlists {ensure_liked_songs_card(destination)}
-			client.pages_dirty[kind] = true
-		}
+		page, cached := cached_library_v3(kind, orders[kind])
+		if !cached {page, _, cached = fetch_index("", kind, cache_only = true)}
+		if cached {adopt_index_page(client, kind, page)}
 		client.pending[kind] = true
-		_ = chan.send(client.requests, Request{kind = .Index, list = kind, refresh = true})
+		_ = chan.send(
+			client.requests,
+			Request{kind = .Index, list = kind, order = orders[kind], refresh = true},
+		)
 	}
 	// The account id tells owned playlists from followed ones for the picker.
 	_ = chan.send(client.requests, Request{kind = .Me})
@@ -772,15 +768,43 @@ more :: proc(client: ^Client, kind: Kind) {
 	if page.ready && !page.has_more {return}
 	if client.pending[i] || time.since(client.page_at) < 0 {return}
 	request := Request {
-		kind    = .Index,
-		list    = kind,
-		offset  = page.next_offset,
-		cursor  = strings.clone(page.cursor),
-		account = strings.clone(page.account),
+		kind   = .Index,
+		list   = kind,
+		offset = page.next_offset,
+		cursor = strings.clone(page.cursor),
+		order  = client.index_order[i],
+		native = page.native,
 	}
 	if queue_request(client, &request) {
 		client.pending[i] = true
 		client.page_at = time.time_add(time.now(), PAGE_INTERVAL)
+	}
+}
+
+adopt_index_page :: proc(client: ^Client, kind: Kind, page: Page) {
+	destination := &client.pages[kind]
+	free_page(destination)
+	destination^ = page
+	if kind == .Playlists {ensure_liked_songs_card(destination)}
+	client.pages_dirty[kind] = true
+}
+
+set_index_order :: proc(client: ^Client, kind: Kind, order: Index_Order) {
+	if kind == .Tracks || client.index_order[kind] == order {return}
+	client.index_order[kind] = order
+	// Paint any cached libraryV3 snapshot immediately, then let the worker serve
+	// fresh cache or fetch page 0 for the new server-side sort order.
+	if page, cached := cached_library_v3(kind, order); cached {
+		adopt_index_page(client, kind, page)
+	}
+	request := Request {
+		kind    = .Index,
+		list    = kind,
+		order   = order,
+		replace = true,
+	}
+	if queue_request(client, &request) {
+		client.pending[kind] = true
 	}
 }
 
@@ -1389,6 +1413,7 @@ apply :: proc(client: ^Client, result: Result) {
 	}
 	switch local.kind {
 	case .Index:
+		if local.order != client.index_order[local.list] {return}
 		if !local.ok {
 			client.pending[local.list] = false
 			client.last_http_status = local.status
@@ -1436,9 +1461,9 @@ apply :: proc(client: ^Client, result: Result) {
 			len(local.page.items),
 			cap(destination.items),
 		)
-		// A revalidation lands after the warm cache paint and replaces it;
-		// later pages still append.
-		if !destination.ready || local.refresh {
+		// Initial loads, revalidations, and sort switches replace the page;
+		// later pages append.
+		if !destination.ready || local.refresh || local.replace {
 			free_page(destination)
 			destination^ = local.page // arena ownership moves to the client
 			local.page = {}
@@ -1455,10 +1480,11 @@ apply :: proc(client: ^Client, result: Result) {
 				append(&destination.items, copy)
 			}
 			destination.cursor = strings.clone(local.page.cursor, allocator)
-			destination.account = strings.clone(local.page.account, allocator)
+			destination.native = local.page.native
 			destination.has_more = local.page.has_more
-			// Cursor pages report only their own row count.
-			if i == .Artists {
+			// Web API artist cursor pages report only their own row count;
+			// libraryV3 artist pages report absolute offsets.
+			if i == .Artists && !local.page.native {
 				destination.next_offset += local.page.next_offset
 			} else {
 				destination.next_offset = local.page.next_offset
@@ -1752,8 +1778,9 @@ stop_workers :: proc(client: ^Client) {
 // channels are dropped and a fresh worker starts like it does at launch.
 restart :: proc(client: ^Client) -> bool {
 	if client.state != .Sign_In_Failed && client.state != .Missing_Client_ID {return false}
+	orders := client.index_order
 	stop_workers(client)
-	return start(client)
+	return start(client, orders)
 }
 
 stop :: proc(client: ^Client) {

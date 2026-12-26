@@ -172,3 +172,40 @@ internal_playlist_row_links_artists_and_albums :: proc(t: ^testing.T) {
 	testing.expect_value(t, row.artist_links[0].name, "Art A")
 	testing.expect_value(t, row.artist_links[0].uri, "spotify:artist:0000000000000000000002")
 }
+
+@(test)
+playlist_banner_is_separate_from_cover_art :: proc(t: ^testing.T) {
+	attributes, field: [dynamic]u8
+	defer {delete(attributes); delete(field)}
+	put_bytes(&attributes, 1, transmute([]u8)string("Energy Booster Rock"))
+	put_bytes(&field, 1, transmute([]u8)string("header_image_url_desktop"))
+	put_bytes(&field, 2, transmute([]u8)string("https://i.scdn.co/image/banner"))
+	put_bytes(&attributes, 12, field[:])
+	ref, ok := playlist_attributes(attributes[:])
+	testing.expect(t, ok)
+	testing.expect_value(t, ref.banner, "https://i.scdn.co/image/banner")
+	testing.expect_value(t, len(ref.images), 0)
+	clear(&field)
+	put_bytes(&field, 1, transmute([]u8)string("lexicon_context_url"))
+	put_bytes(
+		&field,
+		2,
+		transmute([]u8)string("hm://lexicon-session-provider/context-resolve/v2/session?x=1"),
+	)
+	put_bytes(&attributes, 12, field[:])
+	ref, ok = playlist_attributes(attributes[:])
+	testing.expect(t, ok)
+	testing.expect_value(
+		t,
+		ref.context_url,
+		"hm://lexicon-session-provider/context-resolve/v2/session?x=1",
+	)
+	clear(&attributes)
+	clear(&field)
+	put_bytes(&attributes, 1, transmute([]u8)string("Other"))
+	put_bytes(&field, 1, transmute([]u8)string("lexicon_context_url"))
+	put_bytes(&field, 2, transmute([]u8)string("hm://keymaster/token/authenticated"))
+	put_bytes(&attributes, 12, field[:])
+	ref, ok = playlist_attributes(attributes[:])
+	testing.expect(t, ok && ref.context_url == "")
+}

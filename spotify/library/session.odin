@@ -55,25 +55,28 @@ authorize_session :: proc(
 	return !sync.atomic_load(&client.cancel)
 }
 
-// Keep an initial account name alive through the request. Later pages
-// borrow the account carried by their request and must not free it here.
-read_session_rootlist :: proc(
+read_session_library :: proc(
 	client: ^Client,
 	tokens: ^oauth.Tokens,
 	request: Request,
 	reuse: rawptr = nil,
-	get_account: type_of(session.account_name) = session.account_name,
-	fetch: type_of(fetch_rootlist) = fetch_rootlist,
+	retry_after: ^int = nil,
 ) -> (
 	page: Page,
 	status: int,
 	ok: bool,
 ) {
 	if !authorize_session(client, tokens, interactive = false) {return}
-	account := request.account
-	if account == "" {account = get_account(tokens.access, &client.cancel)}
-	defer if request.account == "" {delete(account)}
-	return fetch(tokens.access, account, request.offset, reuse, request.refresh)
+	return fetch_library_v3(
+		tokens.access,
+		request.list,
+		request.order,
+		request.offset,
+		reuse,
+		&client.cancel,
+		request.refresh,
+		retry_after,
+	)
 }
 
 // Artist artwork, listeners and Popular rows share the response arena.

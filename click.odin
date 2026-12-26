@@ -341,8 +341,10 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				break
 			}
 		} else if click_hit("sort_button", press, release) {
-			app.app_state.sort[app.filter] =
-				app.app_state.sort[app.filter] == .Default ? .Played : .Default
+			next := app.app_state.sort[app.filter] == .Default ? Sort.Played : Sort.Default
+			app.app_state.sort[app.filter] = next
+			library.set_index_order(&app.library_client, app.filter, index_order_for(next))
+			scroll_reset_area(&app.smooth, .Grid)
 			app.order_dirty = true
 			app.state_dirty = true
 		} else if click_hit("setup_redirect", press, release) {
@@ -512,11 +514,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 					}
 					handled = true
 				} else if detail.live_session && click_hit("dj_restart", press, release) {
-					if app_start_dj(app, detail^) {
-						state_note_recent(&app.app_state, detail_card_uri(detail^))
-						app.order_dirty = true
-						app.state_dirty = true
-					}
+					_ = app_start_dj(app, detail^)
 					handled = true
 				} else if detail.source == .Artist &&
 				   !library.detail_loading_visible(&app.library_client) &&

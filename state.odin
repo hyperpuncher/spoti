@@ -1,7 +1,7 @@
 // Persisted app state as one JSON document: preferences (window chrome, tab,
-// sort) and session state (pins, recents, resume, API retry deadline).
+// sort) and session state (pins, resume, API retry deadline).
 // Never store credentials, tokens or signed URLs. Playlist URIs are the user's
-// own pins and play history. Enum names keep the file readable and stable
+// own pins. Enum names keep the file readable and stable
 // across reorder; a corrupt file falls back to defaults, so it can never
 // stop the app from opening.
 package main
@@ -22,7 +22,6 @@ DEFAULT_SIDEBAR_WIDTH :: f32(360)
 DEFAULT_VOLUME :: f32(0.5)
 STATE_FILE :: "state.json"
 MAX_PINNED :: 32
-MAX_RECENT :: 60
 
 // Everything the footer resumes: display strings plus both links. Future
 // resume data lands inside this object instead of new top-level keys.
@@ -45,7 +44,6 @@ State :: struct {
 	tab:               library.Kind,
 	sort:              [library.Kind]Sort, // per-tab card order
 	pinned:            [dynamic]string, // pin order; drawn first
-	recent:            [dynamic]string, // most recently played first
 	last_played:       Last_Played, // footer resume
 	last_collection:   string, // spotify:<source>:<id> reopened on launch
 	last_name:         string, // collection name for the optimistic header
@@ -55,9 +53,7 @@ State :: struct {
 
 free_state :: proc(app_state: ^State) {
 	for uri in app_state.pinned {delete(uri)}
-	for uri in app_state.recent {delete(uri)}
 	delete(app_state.pinned)
-	delete(app_state.recent)
 	delete(app_state.last_played.track)
 	delete(app_state.last_played.title)
 	delete(app_state.last_played.artist)
@@ -72,20 +68,33 @@ free_state :: proc(app_state: ^State) {
 	app_state^ = {}
 }
 
-// Card order per library tab. Default keeps Spotify's library order.
-// Recently played uses local play history.
+// Card order per library tab. Maps to Pathfinder libraryV3 server sort
+// ("Recently Added" vs "Recents").
 Sort :: enum {
-	Default, // Spotify's library order
-	Played, // recently played first; unplayed last
+	Default, // Recently added
+	Played, // Recents
 }
 
 SORT_NAMES := [Sort]string {
 	.Default = "Recently added",
-	.Played  = "Recently played",
+	.Played  = "Recents",
 }
 
 sort_name :: proc(sort: Sort) -> string {
 	return SORT_NAMES[sort]
+}
+
+index_order_for :: proc(sort: Sort) -> library.Index_Order {
+	return sort == .Played ? .Recents : .Recently_Added
+}
+
+index_orders_from_state :: proc(
+	sorts: [library.Kind]Sort,
+) -> (
+	orders: [library.Kind]library.Index_Order,
+) {
+	for kind in library.Kind {orders[kind] = index_order_for(sorts[kind])}
+	return
 }
 
 parse_state :: proc(data: string, allocator := context.allocator) -> State {
@@ -114,7 +123,6 @@ sanitize_state :: proc(app_state: ^State) {
 	app_state.volume = clamp(app_state.volume, 0, 1)
 	app_state.web_api_resume_ns = max(0, app_state.web_api_resume_ns)
 	prune_strings(&app_state.pinned, MAX_PINNED)
-	prune_strings(&app_state.recent, MAX_RECENT)
 	clear_unless_uri(
 		&app_state.last_collection,
 		"spotify:collection:",
@@ -228,23 +236,6 @@ state_toggle_pin :: proc(app_state: ^State, uri: string) -> bool {
 	return false
 }
 
-state_note_recent :: proc(app_state: ^State, uri: string) {
-	if len(uri) == 0 {return}
-	for recent, index in app_state.recent {
-		if recent != uri {continue}
-		if index > 0 {
-			ordered_remove(&app_state.recent, index)
-			inject_at(&app_state.recent, 0, recent)
-		}
-		return
-	}
-	if len(app_state.recent) >= MAX_RECENT {
-		delete(app_state.recent[len(app_state.recent) - 1])
-		resize(&app_state.recent, MAX_RECENT - 1)
-	}
-	inject_at(&app_state.recent, 0, strings.clone(uri))
-}
-
 state_directory :: proc() -> (dir: string, ok: bool) {
 	base, err := os.user_state_dir(context.allocator)
 	if err != nil {return "", false}
@@ -316,8 +307,6 @@ clone_state_snapshot :: proc(src: ^State) -> (snap: State_Snapshot, ok: bool) {
 	dst.last_name = strings.clone(src.last_name, allocator)
 	dst.pinned = make([dynamic]string, len(src.pinned), allocator)
 	for uri, i in src.pinned {dst.pinned[i] = strings.clone(uri, allocator)}
-	dst.recent = make([dynamic]string, len(src.recent), allocator)
-	for uri, i in src.recent {dst.recent[i] = strings.clone(uri, allocator)}
 	lp := &dst.last_played
 	lp.track = strings.clone(lp.track, allocator)
 	lp.title = strings.clone(lp.title, allocator)

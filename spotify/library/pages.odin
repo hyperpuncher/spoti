@@ -19,6 +19,11 @@ Kind :: enum {
 	Artists,
 }
 
+Index_Order :: enum {
+	Recently_Added,
+	Recents,
+}
+
 // One library card: a playlist, album or artist with its cover and metadata.
 Entry :: struct {
 	name:          string,
@@ -41,7 +46,7 @@ Entry :: struct {
 
 Page :: struct {
 	arena:       ^virtual.Arena,
-	account:     string, // rootlist pagination belongs to this streaming account
+	native:      bool, // true when loaded from Pathfinder libraryV3
 	ready:       bool,
 	items:       [dynamic]Entry,
 	total:       int,
@@ -273,7 +278,7 @@ track_available :: proc(track: Track_Ref) -> bool {
 	return !session.track_unavailable(track.uri)
 }
 
-// Saved-item wrappers and direct search/rootlist objects share one card builder.
+// Saved-item wrappers and search objects share one card builder.
 append_entry :: proc(items: ^[dynamic]Entry, row: $T, allocator: runtime.Allocator) {
 	when T == Saved_Album {
 		append_entry(items, row.album, allocator)

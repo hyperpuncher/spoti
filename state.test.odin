@@ -20,7 +20,6 @@ state_round_trip_preserves_preferences_and_order :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(loaded.pinned), 2)
 	testing.expect_value(t, loaded.pinned[0], "spotify:playlist:a")
 	testing.expect_value(t, loaded.pinned[1], "spotify:playlist:b")
-	testing.expect_value(t, loaded.recent[0], "spotify:playlist:c")
 
 	encoded := format_state(&loaded)
 	defer delete(encoded)
@@ -32,7 +31,6 @@ state_round_trip_preserves_preferences_and_order :: proc(t: ^testing.T) {
 	testing.expect_value(t, decoded.tab, loaded.tab)
 	testing.expect_value(t, decoded.sort, loaded.sort)
 	testing.expect(t, slice.equal(decoded.pinned[:], loaded.pinned[:]))
-	testing.expect(t, slice.equal(decoded.recent[:], loaded.recent[:]))
 
 	// Missing, corrupt, and retired values all use the same defaults.
 	for input in ([]string{"{}", `{"sidebar_width":"abc","tab":"unexpected"}`, `{"sort":{"Albums":"Added"}}`}) {
@@ -55,7 +53,7 @@ state_round_trip_preserves_preferences_and_order :: proc(t: ^testing.T) {
 }
 
 @(test)
-state_toggle_pin_and_recent_keep_most_recent_first :: proc(t: ^testing.T) {
+state_toggle_pin_adds_and_removes_pins :: proc(t: ^testing.T) {
 	app_state := State{}
 	defer free_state(&app_state)
 	testing.expect(t, state_toggle_pin(&app_state, "u1"))
@@ -64,14 +62,6 @@ state_toggle_pin_and_recent_keep_most_recent_first :: proc(t: ^testing.T) {
 	testing.expect(t, !state_toggle_pin(&app_state, "u1"))
 	testing.expect(t, !state_is_pinned(&app_state, "u1"))
 	testing.expect_value(t, app_state.pinned[0], "u2")
-
-	state_note_recent(&app_state, "r1")
-	state_note_recent(&app_state, "r2")
-	state_note_recent(&app_state, "r1")
-	state_note_recent(&app_state, "")
-	testing.expect_value(t, len(app_state.recent), 2)
-	testing.expect_value(t, app_state.recent[0], "r1")
-	testing.expect_value(t, app_state.recent[1], "r2")
 }
 
 @(test)

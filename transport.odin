@@ -39,9 +39,6 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		   app.library_client.detail.rows[app.drag_index].uri != "" {
 			if app_queue_detail(app, app.drag_index) {
 				replace_string(&app.release_play_uri, "")
-				state_note_recent(&app.app_state, detail_card_uri(app.library_client.detail))
-				app.order_dirty = true
-				app.state_dirty = true
 			}
 		}
 		app.drag_candidate = false
@@ -249,11 +246,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		}
 	}
 	if hero_start {
-		if app_queue_detail(app, 0) {
-			state_note_recent(&app.app_state, detail_card_uri(app.library_client.detail))
-			app.order_dirty = true
-			app.state_dirty = true
-		}
+		_ = app_queue_detail(app, 0)
 	}
 	if clicked && click_hit("footer_title", press, release) {
 		if !frame.link_album {

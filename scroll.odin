@@ -106,6 +106,14 @@ smooth_active :: proc(smooth: ^[Scroll_Area]Smooth) -> bool {
 	return false
 }
 
+scroll_reset_area :: proc(smooth: ^[Scroll_Area]Smooth, area: Scroll_Area) {
+	smooth[area] = {}
+	if data := clay.GetScrollContainerData(clay.ID(SCROLL_AREA_ID[area]));
+	   data.found && data.scrollPosition != nil {
+		data.scrollPosition.y = 0
+	}
+}
+
 smooth_cancel :: proc(container: string, smooth: ^Smooth) {
 	data := clay.GetScrollContainerData(clay.ID(container))
 	if data.found && data.scrollPosition != nil {smooth.target = data.scrollPosition.y}

@@ -17,7 +17,7 @@ Spotify enforces short-term rate limits and development-mode quotas shared acros
 
 ## playlist coverage
 
-with saved session approval, playlists use Spotify's native rootlist, including Spotify-made playlists such as Release Radar. folders flatten into the playlist grid. albums, artists, and saved songs use the Web API (see [Spotify's API access changes](https://developer.spotify.com/blog/2024-11-27-changes-to-the-web-api)).
+with saved session approval, Playlists, Albums, and Artists use Pathfinder `libraryV3` for server-side **Recently added** and **Recents** sorting (including Spotify-made playlists such as Release Radar, with folders flattened), falling back automatically to the Web API endpoints if unavailable. saved songs use the Web API (see [Spotify's API access changes](https://developer.spotify.com/blog/2024-11-27-changes-to-the-web-api)).
 
 pins are local to spoti and do not sync with Spotify's app pins.
 

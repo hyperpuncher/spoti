@@ -509,3 +509,60 @@ playlist_album_images :: proc(body: []u8, images: ^[dynamic]Image, group: bool =
 	}
 	return true
 }
+
+// ListAttributes from playlist headers. Preserve the supplied artwork URL;
+// only spotify:image references are converted to HTTPS image addresses.
+playlist_attributes :: proc(body: []u8) -> (ref: Playlist_Ref, ok: bool) {
+	name, _, name_valid := get_bytes(body, 1)
+	collaborative, _, collab_valid := get_number(body, 4)
+	picture, _, picture_valid := get_bytes(body, 3)
+	if !name_valid || !collab_valid || !picture_valid {return}
+	ref.name, ref.collaborative = string(name), collaborative != 0
+	images := make([dynamic]Image, context.temp_allocator)
+	pos := 0
+	for pos < len(body) {
+		field, wire, bytes, _, valid := next_field(body, &pos)
+		if !valid {return}
+		if field == 12 {
+			if wire != 2 {return}
+			key, _, key_valid := get_bytes(bytes, 1)
+			value, _, value_valid := get_bytes(bytes, 2)
+			if !key_valid || !value_valid {return}
+			if string(key) == "header_image_url_desktop" &&
+			   strings.has_prefix(string(value), "https://") {
+				ref.banner = string(value)
+			} else if string(key) == "lexicon_context_url" {
+				if _, allowed := session.lexicon_endpoint(string(value)); allowed {
+					ref.context_url = string(value)
+				}
+			}
+			continue
+		}
+		if field != 13 {continue}
+		if wire != 2 || len(images) >= 32 {return}
+		target, _, target_valid := get_bytes(bytes, 1)
+		url, _, url_valid := get_bytes(bytes, 2)
+		if !target_valid || !url_valid {return}
+		address := string(url)
+		if strings.has_prefix(address, "spotify:image:") {
+			address = fmt.tprintf("https://i.scdn.co/image/%s", address[len("spotify:image:"):])
+		}
+		width := 300
+		switch string(target) {
+		case "small":
+			width = 64
+		case "large":
+			width = 640
+		}
+		append(&images, Image{url = address, width = width})
+	}
+	if len(images) == 0 && len(picture) == 20 {
+		encoded := hex.encode(picture, context.temp_allocator)
+		append(
+			&images,
+			Image{url = fmt.tprintf("https://i.scdn.co/image/%s", string(encoded)), width = 300},
+		)
+	}
+	ref.images = images[:]
+	return ref, true
+}

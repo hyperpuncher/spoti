@@ -344,7 +344,7 @@ app_sign_out :: proc(app: ^App, frame: ^Frame, reset_client_id: bool) {
 	for field in ([]^string{&app.setup_error, &app.toast, &app.queue_detail}) {
 		replace_string(field, "")
 	}
-	_ = library.start(&app.library_client)
+	_ = library.start(&app.library_client, index_orders_from_state(app.app_state.sort))
 	app.pending_redraw = true
 }
 
@@ -1043,7 +1043,7 @@ app_search :: proc(app: ^App, frame: ^Frame) {
 // reopened-collection restore.
 app_library :: proc(app: ^App, frame: ^Frame) {
 	if app.library_client.worker == nil && app.library_client.state == .Idle {
-		_ = library.start(&app.library_client)
+		_ = library.start(&app.library_client, index_orders_from_state(app.app_state.sort))
 	}
 	was_ready := app.library_client.state == .Ready
 	if library.poll(&app.library_client, app_library_result, app) {frame.redraw = true}

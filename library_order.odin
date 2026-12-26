@@ -1,5 +1,4 @@
-// Library card ordering: the user's pins lead, then cards played most recently,
-// then Spotify's library order.
+// Library card ordering: the user's pins lead, then Spotify's server order.
 package main
 
 import "core:slice"
@@ -9,13 +8,12 @@ import library "spotify/library"
 Rated_Entry :: struct {
 	index:       int,
 	pin_rank:    int,
-	recent_rank: int,
 	source_rank: int,
 }
 
-// Order pins first, then optional play history. Break ties with the
-// original library order so paginated loads always append cleanly.
-sort_library_page :: proc(page: ^library.Page, kind: library.Kind, app_state: ^State) {
+// Order pins first, breaking ties with Spotify's server order so paginated
+// loads always append cleanly.
+sort_library_page :: proc(page: ^library.Page, app_state: ^State) {
 	if len(page.items) < 2 {return}
 	rated := make([]Rated_Entry, len(page.items), context.temp_allocator)
 	for entry, index in page.items {
@@ -23,12 +21,10 @@ sort_library_page :: proc(page: ^library.Page, kind: library.Kind, app_state: ^S
 			index       = index,
 			pin_rank    = state_rank(app_state.pinned, entry.uri),
 			source_rank = entry.library_order,
-			recent_rank = app_state.sort[kind] == .Played ? state_rank(app_state.recent, entry.uri) : max(int),
 		}
 	}
 	less :: proc(a, b: Rated_Entry) -> bool {
 		if a.pin_rank != b.pin_rank {return a.pin_rank < b.pin_rank}
-		if a.recent_rank != b.recent_rank {return a.recent_rank < b.recent_rank}
 		return a.source_rank < b.source_rank
 	}
 	if slice.is_sorted_by(rated, less) {return}
@@ -38,11 +34,10 @@ sort_library_page :: proc(page: ^library.Page, kind: library.Kind, app_state: ^S
 	slice.sort_from_permutation_indices(page.items[:], indices)
 }
 
-// A local sort change can affect all tabs. A page update only affects its tab.
+// A pin change can affect all tabs. A page update only affects its tab.
 sort_library_pages :: proc(client: ^library.Client, app_state: ^State, force: bool) {
 	for kind in library.Kind {
-		if force ||
-		   client.pages_dirty[kind] {sort_library_page(&client.pages[kind], kind, app_state)}
+		if force || client.pages_dirty[kind] {sort_library_page(&client.pages[kind], app_state)}
 	}
 	client.pages_dirty = {}
 }
