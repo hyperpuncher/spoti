@@ -26,7 +26,7 @@ devices_parse_keeps_valid_entries_with_volume_fallback :: proc(t: ^testing.T) {
 	testing.expect(t, !ok)
 }
 
-PLAYER_FIXTURE :: `{"device":{"id":"74ASZWbe4lXaubB36ztrGX","is_active":true,"name":"Kitchen speaker","type":"speaker","volume_percent":59},"is_playing":true,"progress_ms":61234,"item":{"uri":"spotify:track:remote","name":"Remote song","duration_ms":173000,"artists":[{"name":"One"},{"name":"Two"}],"album":{"images":[{"url":"https://i.scdn.co/image/cover","width":300}]}}}`
+PLAYER_FIXTURE :: `{"device":{"id":"74ASZWbe4lXaubB36ztrGX","is_active":true,"name":"Kitchen speaker","type":"speaker","volume_percent":59},"is_playing":true,"progress_ms":61234,"shuffle_state":true,"repeat_state":"context","item":{"uri":"spotify:track:remote","name":"Remote song","duration_ms":173000,"artists":[{"name":"One","uri":"spotify:artist:a1"},{"name":"Two","uri":"spotify:artist:a2"}],"album":{"name":"Remote Album","uri":"spotify:album:alb1","images":[{"url":"https://i.scdn.co/image/cover","width":300}]}}}`
 
 @(test)
 player_parse_reads_remote_playback_for_the_footer :: proc(t: ^testing.T) {
@@ -43,10 +43,17 @@ player_parse_reads_remote_playback_for_the_footer :: proc(t: ^testing.T) {
 	testing.expect_value(t, state.artist, "One, Two")
 	testing.expect_value(t, state.duration, 173000)
 	testing.expect_value(t, state.cover, "https://i.scdn.co/image/cover")
+	testing.expect_value(t, state.volume, 59)
+	testing.expect(t, state.shuffle && state.repeat)
+	testing.expect_value(t, state.album, "Remote Album")
+	testing.expect_value(t, state.album_uri, "spotify:album:alb1")
+	if testing.expect_value(t, len(state.artist_links), 2) {
+		testing.expect_value(t, state.artist_links[0].uri, "spotify:artist:a1")
+	}
 	no_track := `{"device":{"name":"Phone","is_active":true},"item":null}`
 	empty, parsed := parse_player_state(transmute([]u8)no_track)
 	defer free_player_state(empty)
-	testing.expect(t, parsed && empty.title == "" && empty.duration == 0)
+	testing.expect(t, parsed && empty.title == "" && empty.duration == 0 && empty.volume == -1)
 	idle := `{"is_playing":false}`
 	_, ok = parse_player_state(transmute([]u8)idle)
 	testing.expect(t, !ok, "a payload without an active device fails")

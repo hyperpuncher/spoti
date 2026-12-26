@@ -352,6 +352,14 @@ clone_artist_links :: proc(links: []Artist_Link, allocator := context.allocator)
 	return cloned
 }
 
+free_artist_links :: proc(links: []Artist_Link) {
+	for link in links {
+		delete(link.name)
+		delete(link.uri)
+	}
+	delete(links)
+}
+
 Raw_Artist :: struct {
 	name:   string,
 	images: []Image,

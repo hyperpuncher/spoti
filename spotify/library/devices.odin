@@ -44,6 +44,11 @@ device_wire :: struct {
 	volume_percent: json.Value,
 }
 
+parse_volume_percent :: proc(value: json.Value) -> int {
+	if number, ok := value.(json.Integer); ok {return clamp(int(number), 0, 100)}
+	return -1
+}
+
 // Parses a devices payload into caller-owned devices. Entries with a bad
 // id are skipped; a bad payload fails the whole parse.
 parse_devices :: proc(body: []u8) -> (devices: [dynamic]Device, ok: bool) {
@@ -54,10 +59,7 @@ parse_devices :: proc(body: []u8) -> (devices: [dynamic]Device, ok: bool) {
 	devices = make([dynamic]Device, context.allocator)
 	for wire in response.devices {
 		if !valid_device_id(wire.id) {continue}
-		volume := -1
-		if number, is_number := wire.volume_percent.(json.Integer); is_number {
-			volume = int(number)
-		}
+		volume := parse_volume_percent(wire.volume_percent)
 		append(
 			&devices,
 			Device {
@@ -114,23 +116,31 @@ fetch_devices :: proc(
 // Live state of the API-active playback: whether it plays, where it is,
 // and on which device. A 204 means nothing is active anywhere.
 Player_State :: struct {
-	playing:    bool,
-	progress:   int,
-	device:     string, // owned; active device name
-	device_id:  string, // owned; empty if Spotify does not expose a usable id
-	restricted: bool,
-	uri:        string, // owned; active track or episode
-	title:      string, // owned; active track or episode
-	artist:     string, // owned
-	cover:      string, // owned
-	duration:   int, // milliseconds
+	playing:      bool,
+	progress:     int,
+	device:       string, // owned; active device name
+	device_id:    string, // owned; empty if Spotify does not expose a usable id
+	restricted:   bool,
+	volume:       int, // 0..100, or -1 if unknown
+	shuffle:      bool,
+	repeat:       bool,
+	uri:          string, // owned; active track or episode
+	title:        string, // owned; active track or episode
+	artist:       string, // owned
+	artist_links: []Artist_Link, // owned
+	album:        string, // owned
+	album_uri:    string, // owned
+	cover:        string, // owned
+	duration:     int, // milliseconds
 }
 
 player_wire :: struct {
-	is_playing:  bool,
-	progress_ms: int,
-	device:      player_device_wire,
-	item:        player_item_wire,
+	is_playing:    bool,
+	progress_ms:   int,
+	shuffle_state: bool,
+	repeat_state:  string,
+	device:        player_device_wire,
+	item:          player_item_wire,
 }
 
 player_item_wire :: struct {
@@ -139,6 +149,8 @@ player_item_wire :: struct {
 	duration_ms: int,
 	artists:     []Artist,
 	album:       struct {
+		name:   string,
+		uri:    string,
 		images: []Image,
 	},
 	images:      []Image, // episodes carry their own image
@@ -148,10 +160,11 @@ player_item_wire :: struct {
 }
 
 player_device_wire :: struct {
-	id:            string,
-	name:          string,
-	is_active:     bool,
-	is_restricted: bool,
+	id:             string,
+	name:           string,
+	is_active:      bool,
+	is_restricted:  bool,
+	volume_percent: json.Value,
 }
 
 // Parses a playback-state payload into a caller-owned state. Entries
@@ -171,9 +184,15 @@ parse_player_state :: proc(body: []u8) -> (state: Player_State, ok: bool) {
 			device = strings.clone(wire.device.name),
 			device_id = valid_device_id(wire.device.id) ? strings.clone(wire.device.id) : "",
 			restricted = wire.device.is_restricted,
+			volume = parse_volume_percent(wire.device.volume_percent),
+			shuffle = wire.shuffle_state,
+			repeat = wire.repeat_state != "" && wire.repeat_state != "off",
 			uri = strings.clone(item.uri),
 			title = strings.clone(item.name),
 			artist = strings.clone(artist),
+			artist_links = artist_links_from(item.artists, context.allocator),
+			album = strings.clone(item.album.name),
+			album_uri = strings.clone(item.album.uri),
 			cover = strings.clone(cover_url(images)),
 			duration = max(0, item.duration_ms),
 		},
@@ -215,6 +234,9 @@ free_player_state :: proc(state: Player_State) {
 	delete(state.uri)
 	delete(state.title)
 	delete(state.artist)
+	free_artist_links(state.artist_links)
+	delete(state.album)
+	delete(state.album_uri)
 	delete(state.cover)
 }
 

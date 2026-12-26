@@ -9,6 +9,7 @@ import credential "../credential"
 import http "../http"
 import oauth "../oauth"
 import "base:runtime"
+import "core:crypto"
 import "core:fmt"
 import "core:log"
 import "core:mem/virtual"
@@ -123,11 +124,15 @@ Client :: struct {
 	cover_queue:           [dynamic]Cover_Result,
 	covers_pending:        int,
 	requests:              chan.Chan(Request),
+	playback_requests:     chan.Chan(Request),
 	results:               chan.Chan(Result),
 	cover_requests:        chan.Chan(Cover_Request),
 	cover_results:         chan.Chan(Cover_Result),
 	worker:                ^thread.Thread,
+	playback_worker:       ^thread.Thread,
 	cover_workers:         [COVER_WORKERS]^thread.Thread,
+	tokens_mutex:          sync.Mutex,
+	shared_tokens:         oauth.Tokens,
 	cancel:                bool,
 	remaining_initial:     int,
 	last_http_status:      int,
@@ -182,7 +187,11 @@ run :: proc(pointer: rawptr) {
 		}
 		return
 	}
-	defer oauth.wipe_tokens(&tokens)
+	{
+		sync.guard(&client.tokens_mutex)
+		oauth.wipe_tokens(&client.shared_tokens)
+		client.shared_tokens = tokens
+	}
 	streaming: oauth.Tokens
 	defer oauth.wipe_tokens(&streaming)
 	if !authorize_session(client, &streaming) {
@@ -194,7 +203,7 @@ run :: proc(pointer: rawptr) {
 	for request in chan.recv(client.requests) {
 		defer free_all(context.temp_allocator)
 		if sync.atomic_load(&client.cancel) {free_request(request); break}
-		handle(client, &tokens, &streaming, request, reuse)
+		handle(client, &client.shared_tokens, &streaming, request, reuse)
 	}
 }
 
@@ -214,13 +223,106 @@ free_request :: proc(request: Request) {
 	delete(request.play_uris)
 }
 
+PLAYBACK_REQUESTS :: bit_set[Request_Kind] {
+	.Devices,
+	.Transfer,
+	.Command,
+	.Play_Context,
+	.Player_State,
+}
+
 // Consumes an owned request, freeing it if the worker cannot accept it.
 queue_request :: proc(client: ^Client, request: ^Request) -> bool {
 	if client.worker != nil &&
-	   (client.state == .Ready || request.kind == .Release_Feed && release_worker_ready(client)) &&
-	   chan.try_send(client.requests, request^) {return true}
+	   (client.state == .Ready || request.kind == .Release_Feed && release_worker_ready(client)) {
+		target :=
+			request.kind in PLAYBACK_REQUESTS && client.playback_worker != nil ? client.playback_requests : client.requests
+		if chan.try_send(target, request^) {return true}
+	}
 	free_request(request^)
 	return false
+}
+
+wipe_secret :: proc(secret: ^string) {
+	if len(secret^) > 0 {crypto.zero_explicit(raw_data(secret^), len(secret^))}
+	delete(secret^)
+	secret^ = ""
+}
+
+acquire_access_token :: proc(
+	client: ^Client,
+	tokens: ^oauth.Tokens,
+) -> (
+	access: string,
+	status: int,
+) {
+	sync.guard(&client.tokens_mutex)
+	if tokens.access == "" && tokens.refresh == "" {return "", -1}
+	status = ensure_tokens(client, tokens)
+	if status != 200 {return "", status}
+	return strings.clone(tokens.access), 200
+}
+
+execute_playback_request :: proc(
+	access: string,
+	request: Request,
+	result: ^Result,
+	reuse: rawptr,
+) {
+	#partial switch request.kind {
+	case .Devices:
+		result.devices, result.status, result.ok = fetch_devices(access, reuse)
+	case .Transfer:
+		result.status, result.ok = transfer_playback(
+			access,
+			request.device_id,
+			request.play,
+			reuse,
+		)
+	case .Command:
+		result.status, result.ok = send_command(
+			access,
+			request.command,
+			request.command_value,
+			request.command_state,
+			reuse,
+		)
+	case .Play_Context:
+		result.status, result.ok = play_on_device(
+			access,
+			request.device_id,
+			request.context_uri,
+			request.item_uri,
+			request.play_uris[:],
+			reuse,
+		)
+	case .Player_State:
+		result.player, result.status, result.ok = fetch_player_state(access, reuse)
+	}
+}
+
+// Dedicated Connect playback worker so transport commands never stall behind
+// library detail, search, or release-feed fetches.
+run_playback :: proc(pointer: rawptr) {
+	context.logger = diagnostic.logger()
+	client := (^Client)(pointer)
+	reuse := http.open_handle()
+	defer http.close_handle(reuse)
+	for request in chan.recv(client.playback_requests) {
+		defer free_all(context.temp_allocator)
+		if sync.atomic_load(&client.cancel) {free_request(request); break}
+		result := Result {
+			request = request,
+		}
+		access, status := acquire_access_token(client, &client.shared_tokens)
+		defer wipe_secret(&access)
+		if status == 200 {
+			execute_playback_request(access, request, &result, reuse)
+		} else {
+			result.status = status
+		}
+		_ = send(client, result)
+	}
 }
 
 // The access token lives about an hour. Search and pagination fire long
@@ -292,14 +394,18 @@ handle :: proc(
 		request.source == .Playlist &&
 		(request.kind == .Detail || request.kind == .More) &&
 		authorize_session(client, streaming, interactive = false)
+	access: string
+	defer wipe_secret(&access)
 	if !native_playlist {
-		if status := ensure_tokens(client, tokens); status != 200 {result.status = status; return}
+		status: int
+		access, status = acquire_access_token(client, tokens)
+		if status != 200 {result.status = status; return}
 	}
 	#partial switch request.kind {
 	case .Index:
 		if request.list == .Playlists && (request.offset == 0 || request.account != "") {
 			if request.account == "" {
-				if id, _, ok := fetch_me(tokens.access, reuse); ok {delete(id)}
+				if id, _, ok := fetch_me(access, reuse); ok {delete(id)}
 			}
 			result.page, result.status, result.ok = read_session_rootlist(
 				client,
@@ -319,7 +425,7 @@ handle :: proc(
 		if !result.ok && request.account == "" {
 			// request.refresh replaces the UI snapshot, not fresh cached API bodies.
 			result.page, result.status, result.ok = fetch_index(
-				tokens.access,
+				access,
 				request.list,
 				request.offset,
 				request.cursor,
@@ -337,7 +443,7 @@ handle :: proc(
 			)
 		} else {
 			result.detail, result.status, result.ok = fetch_detail(
-				tokens.access,
+				access,
 				request.source,
 				request.id,
 				reuse = reuse,
@@ -374,8 +480,15 @@ handle :: proc(
 			   request.source not_in (bit_set[Source]{.Liked, .Radio}) &&
 			   time.since(client.saved_at) >= 0 {
 				liked, known := false, false
-				if ensure_tokens(client, tokens) == 200 {
-					liked, known = fetch_saved(tokens.access, request.source, request.id, reuse)
+				saved_access := access
+				owned_saved: string
+				defer wipe_secret(&owned_saved)
+				if saved_access == "" {
+					owned_saved, _ = acquire_access_token(client, tokens)
+					saved_access = owned_saved
+				}
+				if saved_access != "" {
+					liked, known = fetch_saved(saved_access, request.source, request.id, reuse)
 				}
 				if known {
 					detail.liked = liked
@@ -386,7 +499,7 @@ handle :: proc(
 		}
 	case .Queue_Album:
 		result.detail, result.status, result.ok = fetch_detail(
-			tokens.access,
+			access,
 			.Album,
 			request.id,
 			reuse = reuse,
@@ -397,7 +510,7 @@ handle :: proc(
 		for result.ok && detail.has_more {
 			if sync.atomic_load(&client.cancel) {result.ok = false; result.status = -1; break}
 			rows, _, next, more, status, ok := fetch_track_page(
-				tokens.access,
+				access,
 				.Album,
 				request.id,
 				detail.next_offset,
@@ -415,7 +528,7 @@ handle :: proc(
 	case .Like:
 		uri :=
 			request.item_uri != "" ? request.item_uri : library_uri(request.source, request.id, context.temp_allocator)
-		result.status, result.ok = set_saved(tokens.access, uri, request.liked, reuse)
+		result.status, result.ok = set_saved(access, uri, request.liked, reuse)
 		if result.ok {
 			if request.source == .Liked {
 				invalidate_detail_page_cache(.Liked, LIKED_SONGS_ID, 0)
@@ -431,7 +544,7 @@ handle :: proc(
 		if request.source == .Artist {
 			result.releases, result.total, result.next_offset, result.has_more, result.status, result.ok =
 				fetch_artist_albums(
-					tokens.access,
+					access,
 					request.id,
 					request.offset,
 					request.group,
@@ -452,7 +565,7 @@ handle :: proc(
 		} else {
 			result.rows, result.total, result.next_offset, result.has_more, result.status, result.ok =
 				fetch_track_page(
-					tokens.access,
+					access,
 					request.source,
 					request.id,
 					request.offset,
@@ -477,44 +590,14 @@ handle :: proc(
 			read_album_counts(client, streaming, request.id, request.offset, result.rows[:], reuse)
 		}
 	case .Search:
-		result.search_pages, result.status, result.ok = fetch_search(
-			tokens.access,
-			request.query,
-			reuse,
-		)
+		result.search_pages, result.status, result.ok = fetch_search(access, request.query, reuse)
 	case .Me:
-		result.me_id, result.status, result.ok = fetch_me(tokens.access, reuse)
-	case .Devices:
-		result.devices, result.status, result.ok = fetch_devices(tokens.access, reuse)
-	case .Transfer:
-		result.status, result.ok = transfer_playback(
-			tokens.access,
-			request.device_id,
-			request.play,
-			reuse,
-		)
-	case .Command:
-		result.status, result.ok = send_command(
-			tokens.access,
-			request.command,
-			request.command_value,
-			request.command_state,
-			reuse,
-		)
-	case .Play_Context:
-		result.status, result.ok = play_on_device(
-			tokens.access,
-			request.device_id,
-			request.context_uri,
-			request.item_uri,
-			request.play_uris[:],
-			reuse,
-		)
-	case .Player_State:
-		result.player, result.status, result.ok = fetch_player_state(tokens.access, reuse)
+		result.me_id, result.status, result.ok = fetch_me(access, reuse)
+	case .Devices, .Transfer, .Command, .Play_Context, .Player_State:
+		execute_playback_request(access, request, &result, reuse)
 	case .Add_To_Playlist:
 		result.status, result.ok, result.total = add_playlist_entry(
-			tokens.access,
+			access,
 			request.playlist_id,
 			request.item_uri,
 			reuse,
@@ -522,7 +605,7 @@ handle :: proc(
 	case .Remove_From_Playlist:
 		uris := [?]string{request.item_uri}
 		result.status, result.ok = edit_playlist_items(
-			tokens.access,
+			access,
 			request.playlist_id,
 			uris[:],
 			reuse,
@@ -596,6 +679,12 @@ start :: proc(client: ^Client) -> (ok: bool) {
 	allocation: runtime.Allocator_Error
 	client.requests, allocation = chan.create_buffered(chan.Chan(Request), 8, context.allocator)
 	if allocation != nil {return false}
+	client.playback_requests, allocation = chan.create_buffered(
+		chan.Chan(Request),
+		16,
+		context.allocator,
+	)
+	if allocation != nil {return false}
 	client.results, allocation = chan.create_buffered(chan.Chan(Result), 8, context.allocator)
 	if allocation != nil {return false}
 	client.cover_requests, allocation = chan.create_buffered(
@@ -612,6 +701,8 @@ start :: proc(client: ^Client) -> (ok: bool) {
 	if allocation != nil {return false}
 	client.worker = thread.create_and_start_with_data(client, run)
 	if client.worker == nil {return false}
+	client.playback_worker = thread.create_and_start_with_data(client, run_playback)
+	if client.playback_worker == nil {return false}
 	for &worker in client.cover_workers {
 		worker = thread.create_and_start_with_data(client, run_covers)
 		if worker == nil {return false}
@@ -1623,15 +1714,18 @@ apply :: proc(client: ^Client, result: Result) {
 stop_workers :: proc(client: ^Client) {
 	sync.atomic_store(&client.cancel, true)
 	chan.close(client.requests)
+	chan.close(client.playback_requests)
 	chan.close(client.results)
 	chan.close(client.cover_requests)
 	chan.close(client.cover_results)
 	if client.worker != nil {thread.destroy(client.worker)}
+	if client.playback_worker != nil {thread.destroy(client.playback_worker)}
 	for worker in client.cover_workers {
 		if worker == nil {continue}
 		thread.destroy(worker)
 	}
 	for request in chan.try_recv(client.requests) {free_request(request)}
+	for request in chan.try_recv(client.playback_requests) {free_request(request)}
 	for result in chan.try_recv(client.results) {free_result(result)}
 	for request in chan.try_recv(client.cover_requests) {delete(request.url)}
 	for result in chan.try_recv(client.cover_results) {
@@ -1639,14 +1733,18 @@ stop_workers :: proc(client: ^Client) {
 		artwork.free_image(&image)
 	}
 	chan.destroy(client.requests)
+	chan.destroy(client.playback_requests)
 	chan.destroy(client.results)
 	chan.destroy(client.cover_requests)
 	chan.destroy(client.cover_results)
+	oauth.wipe_tokens(&client.shared_tokens)
 	client.requests = {}
+	client.playback_requests = {}
 	client.results = {}
 	client.cover_requests = {}
 	client.cover_results = {}
 	client.worker = nil
+	client.playback_worker = nil
 	client.cover_workers = {}
 }
 

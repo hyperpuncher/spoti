@@ -18,6 +18,7 @@ SEEK_ADDRESS :: "https://api.spotify.com/v1/me/player/seek"
 VOLUME_ADDRESS :: "https://api.spotify.com/v1/me/player/volume"
 SHUFFLE_ADDRESS :: "https://api.spotify.com/v1/me/player/shuffle"
 REPEAT_ADDRESS :: "https://api.spotify.com/v1/me/player/repeat"
+QUEUE_ADDRESS :: "https://api.spotify.com/v1/me/player/queue"
 
 // One player command. Seek carries milliseconds, Volume a 0-100 percent,
 // Shuffle 1 or 0, Repeat one of track, context or off.
@@ -30,6 +31,7 @@ Command :: enum {
 	Volume,
 	Shuffle,
 	Repeat,
+	Add_To_Queue,
 }
 
 // Builds the command address. Rejects out-of-range values instead of
@@ -65,12 +67,16 @@ command_address :: proc(
 	case .Repeat:
 		if state != "track" && state != "context" && state != "off" {return "", false}
 		return fmt.aprintf("%s?state=%s", REPEAT_ADDRESS, state, allocator = allocator), true
+	case .Add_To_Queue:
+		if !strings.has_prefix(state, "spotify:track:") {return "", false}
+		encoded := net.percent_encode(state, context.temp_allocator)
+		return fmt.aprintf("%s?uri=%s", QUEUE_ADDRESS, encoded, allocator = allocator), true
 	}
 	return "", false
 }
 
 command_method :: proc(command: Command) -> string {
-	if command == .Next || command == .Previous {return "POST"}
+	if command == .Next || command == .Previous || command == .Add_To_Queue {return "POST"}
 	return "PUT"
 }
 
@@ -90,7 +96,7 @@ send_command :: proc(
 	if !built {return 0, false}
 	code, sent := http.write(command_method(command), address, {bearer = access}, reuse)
 	log.debugf("connect command=%v status=%d ok=%v", command, code, sent)
-	return code, sent && code == 204
+	return code, sent && (code == 204 || code == 200)
 }
 
 @(private)
