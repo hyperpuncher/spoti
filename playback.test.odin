@@ -128,3 +128,111 @@ optimistic_seek_holds_position_until_soloist_confirms :: proc(t: ^testing.T) {
 	testing.expect_value(t, pos3, 120_200)
 	testing.expect_value(t, app.seek_pending_until_ms, i64(0))
 }
+
+@(test)
+pending_play_throttles_and_times_out :: proc(t: ^testing.T) {
+	app: App
+	defer clear_pending_play(&app.pending_play)
+	defer delete(app.toast)
+	start := u64(10_000_000_000)
+	set_pending_play(&app.pending_play, "spotify:album:1", "spotify:track:2", nil, start)
+
+	app_advance_pending_play(&app, start + 100_000_000)
+	expected_next := start + 100_000_000 + PENDING_PLAY_DEVICES_INTERVAL_NS
+	testing.expect(t, app.pending_play.active && app.pending_play.activated)
+	testing.expect_value(t, app.pending_play.next_devices_at, expected_next)
+
+	// Earlier ticks do not re-arm device polling.
+	app_advance_pending_play(&app, start + 500_000_000)
+	testing.expect_value(t, app.pending_play.next_devices_at, expected_next)
+
+	// Timeout clears pending_play so Connect is never stolen later.
+	app_advance_pending_play(&app, start + PENDING_PLAY_TIMEOUT_NS)
+	testing.expect(t, !app.pending_play.active)
+}
+
+@(test)
+connect_handoff_preserves_remote_control_and_clears_pending_play :: proc(t: ^testing.T) {
+	app: App
+	defer soloist.free_snapshot(&app.soloist_snap)
+	defer clear_pending_play(&app.pending_play)
+	defer free_play_queue(&app.play_queue)
+	defer free_play_queue(&app.play_previous)
+
+	// Trailing Soloist update after a transfer keeps remote_control.
+	app.soloist_snap = {
+		status = .Ready,
+		state = {active = true, playing = true},
+	}
+	app.remote_control = true
+	app.soloist_client.status = .Ready
+	app.soloist_client.state = {
+		active      = true,
+		playing     = true,
+		position_ms = 5000,
+	}
+	app.soloist_client.version = 1
+	frame: Frame
+	app_soloist_sync(&app, &frame)
+	testing.expect(t, app.remote_control)
+
+	// External deactivation clears pending_play and schedules bounded remote retries.
+	app.remote_control = false
+	set_pending_play(&app.pending_play, "spotify:album:1", "spotify:track:2", nil, 1_000_000_000)
+	app.soloist_client.state = {
+		active  = false,
+		playing = false,
+	}
+	app.soloist_client.version = 2
+	app_soloist_sync(&app, &frame)
+	testing.expect(t, !app.pending_play.active)
+	testing.expect_value(t, app.remote_probe_retries, REMOTE_HANDOFF_RETRIES)
+
+	// Adopting a remote device clears remaining handoff retries.
+	remote := library.Result {
+		kind = .Player_State,
+		ok = true,
+		player = {device_id = "phone", playing = true},
+	}
+	app_library_result(&remote, &app)
+	testing.expect(t, app.remote_control)
+	testing.expect_value(t, app.remote_probe_retries, 0)
+
+	// A genuine inactive -> active transition takes control back.
+	app.remote_probe_retries = 2
+	app.soloist_client.state = {
+		active  = true,
+		playing = true,
+	}
+	app.soloist_client.version = 3
+	app_soloist_sync(&app, &frame)
+	testing.expect(t, !app.remote_control)
+	testing.expect_value(t, app.remote_probe_retries, 0)
+}
+
+@(test)
+remote_playback_interpolates_and_schedules_early_refresh :: proc(t: ^testing.T) {
+	app := App {
+		remote_control   = true,
+		remote_polled_at = 10_000_000_000,
+		remote_synced_at = 10_000_000_000,
+	}
+	app.library_client.remote = {
+		playing  = true,
+		progress = 30_000,
+		duration = 200_000,
+	}
+	testing.expect(t, app_is_playing(&app))
+	testing.expect_value(t, app_remote_position_ms(&app, 11_250_000_000), 31_250)
+
+	// Pausing freezes the interpolated position.
+	app_set_remote_playing(&app, false, 11_250_000_000)
+	testing.expect(t, !app_is_playing(&app))
+	testing.expect_value(t, app_remote_position_ms(&app, 15_000_000_000), 31_250)
+
+	// An early refresh deadline takes priority over the 5s poll.
+	app.remote_refresh_at = 10_500_000_000 + REMOTE_ACTION_PROBE_NS
+	deadline, ok := app_remote_probe_deadline(&app)
+	testing.expect(t, ok)
+	testing.expect_value(t, deadline, app.remote_refresh_at)
+}

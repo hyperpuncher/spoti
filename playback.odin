@@ -119,11 +119,17 @@ build_play_queue :: proc(items: ^[dynamic]Play_Item, rows: []$T, fallback_cover:
 	}
 }
 
+PENDING_PLAY_TIMEOUT_NS :: u64(8 * time.Second)
+PENDING_PLAY_DEVICES_INTERVAL_NS :: u64(time.Second)
+
 Pending_Play :: struct {
-	active:      bool,
-	context_uri: string,
-	offset_uri:  string,
-	uris:        [dynamic]string,
+	active:          bool,
+	activated:       bool,
+	deadline:        u64, // sdl.GetTicksNS()
+	next_devices_at: u64, // sdl.GetTicksNS()
+	context_uri:     string,
+	offset_uri:      string,
+	uris:            [dynamic]string,
 }
 
 clear_pending_play :: proc(p: ^Pending_Play) {
@@ -134,14 +140,51 @@ clear_pending_play :: proc(p: ^Pending_Play) {
 	p^ = {}
 }
 
-set_pending_play :: proc(p: ^Pending_Play, context_uri, offset_uri: string, uris: []string) {
+set_pending_play :: proc(
+	p: ^Pending_Play,
+	context_uri, offset_uri: string,
+	uris: []string,
+	now_ns: u64 = 0,
+) {
 	clear_pending_play(p)
+	at := now_ns != 0 ? now_ns : sdl.GetTicksNS()
 	p.active = true
+	p.deadline = at + PENDING_PLAY_TIMEOUT_NS
+	p.next_devices_at = at
 	p.context_uri = strings.clone(context_uri)
 	p.offset_uri = strings.clone(offset_uri)
 	if len(uris) > 0 {
 		p.uris = make([dynamic]string, 0, len(uris))
 		for uri in uris {append(&p.uris, strings.clone(uri))}
+	}
+}
+
+app_advance_pending_play :: proc(app: ^App, now_ns: u64 = 0) {
+	if !app.pending_play.active {return}
+	now := now_ns != 0 ? now_ns : sdl.GetTicksNS()
+	if app.soloist_device_id != "" {
+		_ = library.play_context(
+			&app.library_client,
+			app.soloist_device_id,
+			app.pending_play.context_uri,
+			app.pending_play.offset_uri,
+			app.pending_play.uris[:],
+		)
+		clear_pending_play(&app.pending_play)
+		return
+	}
+	if now >= app.pending_play.deadline {
+		clear_pending_play(&app.pending_play)
+		show_toast(app, "Couldn't start playback")
+		return
+	}
+	if !app.pending_play.activated && !app_soloist_active(app) {
+		app.pending_play.activated = true
+		soloist.send(&app.soloist_client, .Activate)
+	}
+	if !app.library_client.devices_pending && now >= app.pending_play.next_devices_at {
+		app.pending_play.next_devices_at = now + PENDING_PLAY_DEVICES_INTERVAL_NS
+		_ = library.refresh_devices(&app.library_client)
 	}
 }
 
@@ -209,8 +252,45 @@ footer_active_device :: proc(app: ^App) -> string {
 	return ""
 }
 
+app_is_playing :: proc(app: ^App) -> bool {
+	return app.remote_control ? app.library_client.remote.playing : app.stage == .Playing
+}
+
+app_remote_position_ms :: proc(app: ^App, now_ns: u64 = 0) -> int {
+	remote := app.library_client.remote
+	pos := remote.progress
+	if remote.playing && app.remote_synced_at > 0 {
+		now := now_ns != 0 ? now_ns : sdl.GetTicksNS()
+		if now > app.remote_synced_at {
+			pos += int((now - app.remote_synced_at) / u64(time.Millisecond))
+		}
+	}
+	return clamp(pos, 0, max(0, remote.duration))
+}
+
+app_set_remote_playing :: proc(app: ^App, playing: bool, now_ns: u64 = 0) {
+	now := now_ns != 0 ? now_ns : sdl.GetTicksNS()
+	app.library_client.remote.progress = app_remote_position_ms(app, now)
+	app.library_client.remote.playing = playing
+	app.remote_synced_at = now
+	_ = library.send_player_command(&app.library_client, playing ? .Play : .Pause)
+}
+
+app_remote_probe_deadline :: proc(app: ^App) -> (deadline: u64, ok: bool) {
+	if app.remote_control {
+		deadline = app.remote_polled_at + REMOTE_POLL_NS
+		if app.remote_refresh_at != 0 {deadline = min(deadline, app.remote_refresh_at)}
+		return deadline, true
+	}
+	if !app_soloist_active(app) && app.remote_probe_retries > 0 {
+		return app.remote_polled_at + REMOTE_PROBE_RETRY_NS, true
+	}
+	return 0, false
+}
+
 app_probe_remote :: proc(app: ^App) {
 	app.remote_polled_at = sdl.GetTicksNS()
+	app.remote_refresh_at = 0
 	_ = library.refresh_player_state(&app.library_client)
 }
 
@@ -254,8 +334,7 @@ app_start_playback :: proc(
 		}
 		if app.soloist_device_id == "" {
 			set_pending_play(&app.pending_play, context_uri, offset_uri, uris)
-			if !app_soloist_active(app) {soloist.send(&app.soloist_client, .Activate)}
-			_ = library.refresh_devices(&app.library_client)
+			app_advance_pending_play(app)
 			return true
 		}
 		if !app_soloist_active(app) {
@@ -423,25 +502,11 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 			break
 		}
 	}
-	if app.pending_play.active {
-		if app.soloist_device_id != "" {
-			_ = library.play_context(
-				&app.library_client,
-				app.soloist_device_id,
-				app.pending_play.context_uri,
-				app.pending_play.offset_uri,
-				app.pending_play.uris[:],
-			)
-			clear_pending_play(&app.pending_play)
-		} else {
-			if !app_soloist_active(app) {soloist.send(&app.soloist_client, .Activate)}
-			if !app.library_client.devices_pending {
-				_ = library.refresh_devices(&app.library_client)
-			}
-		}
-	}
-
 	st := app.soloist_snap.state
+	if changed && prev_active && !st.active {
+		clear_pending_play(&app.pending_play)
+	}
+	app_advance_pending_play(app)
 	if app.dj_start.active {
 		if sdl.GetTicks() - app.dj_start.started_at >= DJ_START_TIMEOUT_MS {
 			clear_dj_start(&app.dj_start)
@@ -475,7 +540,11 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 			)
 		}
 		if !changed {return}
-		app.remote_control = false
+		if !prev_active {
+			app.remote_control = false
+			app.remote_probe_retries = 0
+			app.remote_refresh_at = 0
+		}
 		next_stage: Stage = st.playing ? .Playing : (st.track.uri != "" ? .Paused : .Idle)
 		if next_stage != app.stage {frame.redraw = true}
 		app.stage = next_stage
@@ -514,6 +583,7 @@ app_soloist_sync :: proc(app: ^App, frame: ^Frame) {
 	} else if changed && prev_active {
 		app.seek_pending_until_ms = 0
 		app.stage = .Idle
+		app.remote_probe_retries = REMOTE_HANDOFF_RETRIES
 		app_probe_remote(app)
 		frame.redraw = true
 	}
@@ -527,6 +597,7 @@ SEEK_CONFIRM_TOLERANCE_MS :: 2000
 app_begin_optimistic_seek :: proc(app: ^App, position: int, now_ms: i64 = 0) {
 	if app.remote_control {
 		app.library_client.remote.progress = position
+		app.remote_synced_at = sdl.GetTicksNS()
 		return
 	}
 	at_ms := now_ms > 0 ? now_ms : time.to_unix_nanoseconds(time.now()) / 1_000_000
@@ -591,6 +662,7 @@ app_library_result :: proc(result: ^library.Result, user_data: rawptr) {
 		app.seek_dragging = false
 		app.seek_pending_until_ms = 0
 		app.remote_control = true
+		app.remote_probe_retries = REMOTE_HANDOFF_RETRIES
 		app_probe_remote(app)
 		_ = library.refresh_devices(&app.library_client)
 	case .Like:
@@ -601,18 +673,26 @@ app_library_result :: proc(result: ^library.Result, user_data: rawptr) {
 				show_toast(app, "Couldn't update Liked Songs")
 			}
 		}
+	case .Command:
+		if result.ok && app.remote_control && result.command != .Volume {
+			app.remote_refresh_at = sdl.GetTicksNS() + REMOTE_ACTION_PROBE_NS
+		}
 	case .Play_Context:
 		if !result.ok {
 			show_toast(app, "Couldn't start playback")
 			_ = library.refresh_devices(&app.library_client)
+		} else if app.remote_control {
+			app.remote_refresh_at = sdl.GetTicksNS() + REMOTE_ACTION_PROBE_NS
 		}
 	case .Player_State:
 		if result.ok {
+			app.remote_synced_at = sdl.GetTicksNS()
 			if !app_soloist_active(app) {
 				device := result.player
 				is_soloist :=
 					app.soloist_device_id != "" && device.device_id == app.soloist_device_id
 				app.remote_control = device.device_id != "" && !is_soloist && !device.restricted
+				if app.remote_control {app.remote_probe_retries = 0}
 			}
 		} else if result.status == 204 {
 			app.remote_control = false
@@ -748,6 +828,17 @@ app_select_play_item :: proc(app: ^App, index: int) -> bool {
 		app.duration_ms = item.duration_ms
 		app.displayed_ms = 0
 		app.seek_pending_until_ms = 0
+		if app.remote_control {
+			remote := &app.library_client.remote
+			replace_string(&remote.uri, item.uri)
+			replace_string(&remote.title, item.name)
+			replace_string(&remote.artist, item.artist)
+			replace_string(&remote.cover, item.cover)
+			remote.duration = item.duration_ms
+			remote.progress = 0
+			remote.playing = true
+			app.remote_synced_at = sdl.GetTicksNS()
+		}
 	}
 	return true
 }

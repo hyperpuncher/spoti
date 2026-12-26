@@ -331,6 +331,7 @@ app_sign_out :: proc(app: ^App, frame: ^Frame, reset_client_id: bool) {
 	clear_dj_start(&app.dj_start)
 	app.stage = .Idle
 	app.remote_control, app.device_open, app.queue_open = false, false, false
+	app.remote_synced_at, app.remote_refresh_at, app.remote_probe_retries = 0, 0, 0
 	app.soloist_setup_open, app.soloist_edit_key = false, false
 	app.search_mode, app.input_active, app.restore_pending = false, false, false
 	app.auth_prompt_shown = nil
@@ -613,6 +614,9 @@ App :: struct {
 	last_write_pending:    bool,
 	remote_control:        bool, // the footer commands the API-active device
 	remote_polled_at:      u64, // last player-state poll, ticks
+	remote_synced_at:      u64, // tick when remote.progress/playing was anchored
+	remote_refresh_at:     u64, // early follow-up poll after a remote command, or 0
+	remote_probe_retries:  int, // bounded retries after Soloist deactivation or transfer
 	drag_candidate:        bool,
 	dragging:              bool,
 	drag_index:            int,
@@ -950,7 +954,7 @@ main :: proc() {
 			frame.redraw = true
 		}
 		// A hidden window needs no progress-bar frames; SDL sends EXPOSED when it returns.
-		if !frame.redraw && (app.stage != .Playing || !window_visible(&app.state)) {continue}
+		if !frame.redraw && (!app_is_playing(&app) || !window_visible(&app.state)) {continue}
 
 		visible := app_layout(&app, &frame)
 		app_covers(&app, &frame, visible)
@@ -1073,7 +1077,9 @@ app_library :: proc(app: ^App, frame: ^Frame) {
 		if app_soloist_ready(app) && app.soloist_device_id == "" {
 			_ = library.refresh_devices(&app.library_client)
 		}
-	} else if app.remote_control && sdl.GetTicksNS() - app.remote_polled_at >= REMOTE_POLL_NS {
+	} else if deadline, ok := app_remote_probe_deadline(app);
+	   ok && !app.library_client.player_state_pending && sdl.GetTicksNS() >= deadline {
+		if !app.remote_control {app.remote_probe_retries -= 1}
 		app_probe_remote(app)
 	}
 	if app.library_client.state == .Ready &&
@@ -1177,7 +1183,7 @@ app_layout :: proc(app: ^App, frame: ^Frame) -> Frame_Visible {
 
 	remote := &app.library_client.remote
 	shown_duration := footer_duration(app)
-	shown_ms := app.remote_control ? clamp(remote.progress, 0, shown_duration) : app.displayed_ms
+	shown_ms := app.remote_control ? app_remote_position_ms(app) : app.displayed_ms
 	frame.seek_enabled =
 		shown_duration > 0 && (app.remote_control || app.stage == .Playing || app.stage == .Paused)
 	if app.seek_dragging && frame.seek_enabled {

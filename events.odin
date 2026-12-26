@@ -14,7 +14,10 @@ PLAYBACK_FRAME_NS :: u64(1_000_000_000 / 30)
 window_visible :: proc(state: ^ui.State) -> bool {
 	return sdl.GetWindowFlags(state.window) & {.HIDDEN, .MINIMIZED, .OCCLUDED} == {}
 }
-REMOTE_POLL_NS :: u64(5_000_000_000)
+REMOTE_POLL_NS :: u64(5 * time.Second)
+REMOTE_ACTION_PROBE_NS :: u64(400 * time.Millisecond)
+REMOTE_PROBE_RETRY_NS :: u64(1500 * time.Millisecond)
+REMOTE_HANDOFF_RETRIES :: 3
 
 // Lower an SDL wait (-1 waits forever) so it ends at a tick deadline.
 wait_until :: proc(wait_ms: ^i32, now, deadline: u64) {
@@ -82,11 +85,14 @@ app_events :: proc(app: ^App, frame: ^Frame) -> (bool, bool) {
 	}
 	now := sdl.GetTicksNS()
 	// Only steady visible playback uses 30 fps for the progress bar.
-	if app.stage == .Playing && window_visible(&app.state) {
+	if app_is_playing(app) && window_visible(&app.state) {
 		if now - app.playback_tick >= PLAYBACK_FRAME_NS {app.playback_tick = now}
 		wait_until(&wait_ms, now, max(app.last, app.playback_tick) + PLAYBACK_FRAME_NS)
 	}
-	if app.remote_control {wait_until(&wait_ms, now, app.remote_polled_at + REMOTE_POLL_NS)}
+	if deadline, ok := app_remote_probe_deadline(app); ok {wait_until(&wait_ms, now, deadline)}
+	if app.pending_play.active {
+		wait_until(&wait_ms, now, min(app.pending_play.next_devices_at, app.pending_play.deadline))
+	}
 	if len(app.toast) > 0 {wait_until(&wait_ms, now, app.toast_until)}
 	// These deadlines change what the frame shows, so reaching one redraws.
 	show_at := max(u64)

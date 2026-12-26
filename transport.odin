@@ -145,7 +145,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				} else if !library.transfer_to_device(
 					&app.library_client,
 					device.id,
-					app.stage == .Playing,
+					app_is_playing(app),
 				) {break}
 			}
 			app.device_open = false
@@ -161,15 +161,11 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		switch command {
 		case .Play:
 			if app.remote_control {
-				if !app.library_client.remote.playing {
-					_ = library.send_player_command(&app.library_client, .Play)
-				}
+				if !app.library_client.remote.playing {app_set_remote_playing(app, true)}
 			} else if app.stage != .Playing {frame.space_pressed = true}
 		case .Pause:
 			if app.remote_control {
-				if app.library_client.remote.playing {
-					_ = library.send_player_command(&app.library_client, .Pause)
-				}
+				if app.library_client.remote.playing {app_set_remote_playing(app, false)}
 			} else if app.stage == .Playing {frame.space_pressed = true}
 		case .Play_Pause:
 			frame.space_pressed = true
@@ -180,7 +176,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 		case .Previous:
 			track_delta -= 1
 		case .Seek:
-			position := app.remote_control ? app.library_client.remote.progress : app.displayed_ms
+			position := app.remote_control ? app_remote_position_ms(app) : app.displayed_ms
 			requested_ms, seek_requested = position + value, true
 		case .Set_Position:
 			requested_ms, seek_requested = value, true
@@ -190,7 +186,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 	}
 	if stop_pressed {
 		if app.remote_control {
-			_ = library.send_player_command(&app.library_client, .Pause)
+			app_set_remote_playing(app, false)
 		} else if app_soloist_active(app) {
 			soloist.send(&app.soloist_client, .Pause)
 		}
@@ -288,10 +284,7 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 	play_pressed := frame.space_pressed || clicked && click_hit("footer_play", press, release)
 	if play_pressed {
 		if app.remote_control {
-			_ = library.send_player_command(
-				&app.library_client,
-				app.library_client.remote.playing ? .Pause : .Play,
-			)
+			app_set_remote_playing(app, !app.library_client.remote.playing)
 		} else if app_soloist_ready(app) {
 			if app_soloist_active(app) {
 				soloist.send(&app.soloist_client, app.stage == .Playing ? .Pause : .Play)
@@ -324,8 +317,8 @@ app_transport :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				album = synced ? app.play_queue[app.play_index].album : "",
 				art_url = app.displayed_cover,
 				duration_ms = app.duration_ms,
-				position_ms = app.displayed_ms,
-				playing = app.remote_control ? app.library_client.remote.playing : app.stage == .Playing,
+				position_ms = app.remote_control ? app_remote_position_ms(app) : app.displayed_ms,
+				playing = app_is_playing(app),
 				shuffle = app.shuffle,
 				repeat = app.repeat,
 				volume = app.volume,
