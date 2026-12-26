@@ -5,11 +5,12 @@
 - run `just fmt`, `just check`, and `just test` after code changes
 - keep the README short; put setup, architecture, and decisions in tracked `docs/` files
 - check Odin core/vendor packages before adding native bindings
-- native Wayland only, with direct SDL3 and Clay
+- Linux uses native Wayland only; direct SDL3 and Clay
 - use heap-allocated `.Single_Thread` arenas from `core:mem/virtual` (`init_arena` / `destroy_arena`) for grouped library response lifetimes so moves never invalidate dynamic-array allocators
 - keep network, cover decoding, and playback work off the UI thread
+- derive UI, footer, seek, device picker, and MPRIS playback state from `current_playback(app)` (live Soloist state, remote `GET /v1/me/player` state, or `last_played` fallback); do not mirror playback status or track metadata into duplicate UI fields
 - local playback runs through Spotify Soloist over loopback WebSocket (`ws://127.0.0.1:<port>`); never redistribute or bundle Soloist binaries
-- do not log credentials, API keys, tokens, redirect URLs, device IDs, or raw Soloist stdout/stderr
+- do not log credentials, API keys, tokens, redirect URLs, device IDs, response bodies, or raw Soloist stdout/stderr
 - keep UI icons as optimized white SVGs; do not add generated PNG copies
 
 ## local references
@@ -20,7 +21,7 @@
 - Clay SDL3 renderer reference: `~/docs/clay/renderers/SDL3/clay_renderer_SDL3.c`
 - SDL3 API: `~/docs/sdlwiki/SDL3/`
 - pango: `~/docs/pango/`
-- native text ABI and SDK backends: `ui/native_text/`
+- native text backends: `ui/native_text/`
 - SDL_image: `~/docs/SDL_image/`
 - Spotify Web API & Soloist docs: `~/docs/spotify-web-api/` (run `~/docs/spotify-web-api/update.sh` to refresh)
 - Spotify Web API schema: `~/docs/spotify-web-api/open-api-schema.yaml`

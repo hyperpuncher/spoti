@@ -1,195 +1,64 @@
 # architecture and decisions
 
-spoti is a native Odin application. SDL3 provides windows, events, and
-rendering. Clay provides layout. Linux uses native Wayland; macOS and
-Windows use SDL's platform support. local audio playback and Spotify Connect
-are handled by Spotify's official [Soloist](https://github.com/spotify/soloist)
-runtime, managed as a child process over its local WebSocket API.
+spoti is a native Odin application. SDL3 handles windows, events, and rendering. Clay handles layout. Linux uses native Wayland; macOS and Windows use SDL platform support. local audio playback and Spotify Connect run through Spotify's official [Soloist](https://github.com/spotify/soloist) child process over its local WebSocket API.
 
 ## thread boundaries
 
 | component | responsibility |
 | --- | --- |
-| UI thread | events, navigation, layout, texture upload, playback commands |
-| library worker | account data, native playlist reads, search, confirmed writes |
-| cover worker | artwork requests and image decoding |
-| Soloist worker | binary download, silent 90-day renewal, child process lifecycle, local WebSocket control |
+| UI thread | events, navigation, layout, texture upload, command dispatch |
+| library worker | account data, native playlist/feed reads, search, library writes |
+| playback worker | Connect Web API calls (devices, transfer, remote commands, remote state polling) |
+| cover worker | artwork downloads and image decoding |
+| Soloist worker | binary download, 90-day renewal, child lifecycle, local WebSocket control |
+| state saver | atomic `state.json` writes off the UI thread |
+| MPRIS worker | Linux D-Bus media controls |
 
-network requests, cover decoding, and Soloist management stay off the UI
-thread. each network worker owns its reusable curl handle. workers exchange
-bounded messages with the UI rather than change UI-owned state directly.
+network I/O, image decoding, playback, and disk state writes stay off the UI thread. each HTTP worker owns its reusable curl handle. Connect playback calls run on `playback_worker` so slow library, search, or feed fetches never stall remote controls. workers communicate with the UI through bounded channels instead of mutating UI state directly.
 
-library requests transfer ownership to the queue, including rejected sends.
-each handled request moves into one owned result, which is sent on scope exit.
-the result retains the request fields without duplicate strings. the receiver
-adopts fields it needs, then frees the request with the remaining result data.
-failed sends release the same owned result. partial worker startup uses the
-normal shutdown path to close, drain, and release its queues.
+library requests transfer ownership to their channel, including failed sends. each handled request moves into one owned result without duplicating strings; the receiver adopts what it needs and frees the rest.
 
-`main.odin` keeps an owned `App` and a short-lived `Frame`. its frame stages
-handle events (`events.odin`), navigation, library results, Soloist sync,
-scrolling (`scroll.odin`), layout, artwork, clicks (`click.odin`), transport
-(`transport.odin`), and persistence.
+`main.odin` owns `App` and a per-frame `Frame`. frame stages handle events (`events.odin`), navigation, worker results, Soloist sync (`playback.odin`), scrolling (`scroll.odin`), layout (`layout.odin`), artwork, clicks (`click.odin`), transport (`transport.odin`), and persistence (`state.odin`).
 
 ## ownership
 
-library pages and details each own a heap-allocated `core:mem/virtual`
-arena configured with `.Single_Thread`. strings, rows, and cards that share
-a response lifetime use that arena. destroying the arena releases the response
-in one operation.
-
-because each arena lives at a fixed heap address, moving an arena-owning
-struct never invalidates the allocator pointers inside its dynamic arrays.
-copy strings into a new owner when a queue, navigation entry, or worker
-message must outlive its source page. temporary wire views do not leave
-the request scope.
-
-use explicit `defer` cleanup. an account name obtained for the first native
-playlist page stays alive through the complete request. later requests own
-their account string; the reader only borrows it.
+library pages and details each own a heap-allocated `core:mem/virtual` arena configured with `.Single_Thread`. because each arena stays at a fixed heap address, moving an arena-owning struct never invalidates dynamic-array allocators inside it. copy strings into a new owner when navigation history, playback state, or worker messages outlive their source page.
 
 ## Spotify data sources
 
-Web API and streaming approval are separate. use the official OpenAPI schema
-for public endpoints and reject deprecated operations.
+Web API and session approvals are separate. the official OpenAPI schema is the authority for public endpoints; deprecated operations are rejected.
 
-with saved streaming approval, the playlist index uses the native decorated
-rootlist. playlist headers and track metadata use the same session. the
-personal Web API omits some Spotify-made playlists, so it is only the index
-fallback when the native read is unavailable. albums, artists, and saved
-songs retain their Web API reads.
+- **Web API**: albums, artists (including albums, singles, and compilations), saved songs, search, Connect devices/transfer/commands, and library membership writes (`/me/library`, `/playlists/{id}/items`).
+- **session grant**: native decorated rootlist (including Spotify-made playlists), playlist items and desktop banners, `queryArtistOverview` (artist banner, monthly listeners, popular play counts), album play counts, `queryWhatsNewFeed`, and radio.
 
-artist opens also use one cached `queryArtistOverview` streaming request for
-`visuals.headerImage`, `stats.monthlyListeners`, and Popular-track `playcount`.
-the current query hash was verified with saved streaming approval. only valid
-responses enter the cache; GraphQL errors can arrive with HTTP 200. a failed
-query retains the native ARTIST_V4 fallback. there is no request per track.
-playlist banners use the `header_image_url_desktop` format attribute from the
-native playlist response already fetched for the page. banners fill the pane
-width with a centered crop that keeps the image proportions. header height
-is at most 35 percent of a small window and grows smoothly up to 40 percent
-on larger windows. rounded top corners are applied after cropping. captions
-use theme text colors over a smooth mask that reaches the page background
-color at the lower edge. square cover art stays uncropped and is never used
-as a wide banner. header size does not depend on image decoding or upload.
-pages with unknown header metadata show a centered spinner, not a temporary
-header. cached headers appear at once; artist opens also read the cached
-overview without network access. only dedicated banner metadata selects a
-wide header. pages without a banner keep their square cover.
-banner captions reserve one metadata line, with owner and song totals joined
-by `•`, so metadata arrival does not move the title. play counts are shown
-only when supplied and when the pane has space for the numeric column.
-hero titles keep the smaller-window size
-and can grow to 96 on larger windows; the headline face uses Geist ExtraBold.
-
-playlist tables show album and date-added columns when space is available.
-header and row widths use the same calculation. album names link to their
-album page; only the fitted text is clickable. date-added timestamps belong
-to playlist occurrences, not track IDs: duplicate tracks can have different
-dates. native reads use `ItemAttributes.timestamp` in Unix milliseconds;
-Web API reads use `added_at` from `/playlists/{id}/items`. missing dates stay
-blank, and filtering does not change the raw pagination offset.
-
-native rootlist offsets count folder markers as well as playlists. keep the
-native account on each page and request so those offsets never enter Web API
-pagination. show folder contents in the flat grid without adding folder UI.
+GraphQL responses can return errors with HTTP 200; validate payloads before caching and retain fallbacks on failure. native rootlist offsets count folder markers as well as playlists, so native requests carry their account name and never mix offsets with Web API pagination. playlist date-added timestamps belong to occurrences, not track IDs.
 
 ## playback and Connect
 
-local playback runs in a managed Spotify Soloist child process bound to
-`ws://127.0.0.1:0`. spoti downloads the official build for the current
-platform, verifies archive safety and `--version` expiry, and stores
-immutable builds by SHA-256 under the user state directory.
+local playback runs in a managed Soloist child process on `ws://127.0.0.1:0`. spoti downloads the official build for the host platform, checks archive safety and `--version` expiry, and stores builds by SHA-256 under the user state directory with `--cache-size 512`.
 
-Soloist builds expire after 90 days. the worker checks for a fresh build
-once an hour starting 30 days before expiry, stages it into `pending.json`,
-and swaps only while Soloist is inactive. if a newly adopted build crashes
-early twice before proving itself, spoti rolls back to `previous.json`.
-if Soloist exits with code 10 (expired), spoti automatically downloads a
-fresh build and restarts. child processes are tied to parent lifetime
-(`PR_SET_PDEATHSIG` on Linux, pipe watcher on macOS, Job Object on Windows).
+Soloist builds expire after 90 days. starting 30 days before expiry, the worker checks hourly, stages an update in `pending.json`, and swaps only while inactive. two early crashes roll back to `previous.json`. exit code 10 (expired) triggers an automatic download and restart. child lifetime is tied to the parent (`PR_SET_PDEATHSIG` on Linux, pipe watcher on macOS, Job Object on Windows).
 
-playback state, progress interpolation, and the live Spotify Connect queue
-mirror Soloist's pushed WebSocket events. single-track and context starts
-go directly over local WebSocket (zero Web API quota); context + track
-offset and track-list starts use `PUT /v1/me/player/play`. footer controls
-target the remote device while remote control is active.
+UI, footer, seek, device picker, and MPRIS all read one derived `Playback_View` (`current_playback(app)`):
+
+1. **Soloist** when the local `spoti` device is active (live WebSocket state, progress interpolation, and live queue).
+2. **remote** when another Connect device is active (live `GET /v1/me/player` state, progress interpolation, and remote shuffle/repeat/volume).
+3. **saved** `last_played` fallback when idle or on cold start.
+
+single-track starts, context starts, transport, volume, and local queue additions go over Soloist's local WebSocket (zero Web API quota). context + track offset starts, multi-track starts, and remote Connect controls (including `POST /v1/me/player/queue`) go through `playback_worker`.
 
 ## rendering and caching
 
-steady playback redraws at up to 30 fps while the window is visible. input
-events and worker results wake the loop at once; scrolling, dragging, and UI
-animations use the display rate. idle waits end at the next real deadline,
-such as a toast, a search debounce or a spinner step. there is no idle poll.
+the main loop is event-driven with no idle polling. input events and worker results wake it immediately; steady playback redraws at up to 30 fps while visible; scrolling and animations use the display rate; idle waits sleep until the next real deadline.
 
-icon tint variants share one texture per icon. image commands borrow their
-tint from the UI-owned palette. rounded masks not used in the current frame
-are released after presentation. cover textures use a soft 128 MiB RGBA budget;
-old unused covers are evicted after presentation and can load again from disk.
-visible images and the displayed and requested player covers stay protected,
-even when they exceed the budget. icons and fades do not use the cover budget.
-
-virtualize grids and track rows with full-height spacers. Clay can cull draw
-commands but still processes layout, and only supports 100 clip containers.
-keep offscreen rows out of layout and clip pointer hits to their visible area.
-card and track text is shortened to fit before layout. grids and track tables
-own clipping instead of allocating clip containers per card or track row. image decoding accepts dimensions up
-to 4096 pixels so Spotify's 2660-pixel artist headers can be displayed.
-square cover artwork is not cropped or otherwise materially changed;
-dedicated banners may be cropped to fit their bounded header.
-
-text uses complete native layouts: pango/Cairo on Linux, DirectWrite/Direct2D
-on Windows, and CoreText/CoreGraphics on macOS. each backend owns shaping,
-bidi runs, installed-font fallback, color emoji, and ellipsis. measurement,
-drawing, and editor geometry use the same layout. SDL receives cached label
-textures, with a soft 16 MiB pixel budget and bounded layout slots. all text
-objects and texture operations stay on the UI thread.
-see [font behavior and limits](../assets/fonts/FONTS.md).
-
-hero titles and metadata are cached by detail revision, row count, size and
-viewport width. page growth or header changes invalidate only the matching
-entry; steady frames reuse the fitted label and summary.
-
-cached content appears before background revalidation. if a detail request
-fails, keep the available card preview, header, and rows. show the error below
-the header controls instead of replacing the page. rate limits keep the same
-retry delay. successful playlist removal updates the existing rows only after
-the server confirms it.
-
-the shared Web API retry deadline is atomic in memory and saved in `state.json`.
-restore it before workers start. save a changed deadline in the normal frame
-state save and after the library worker stops, since an in-flight request can
-finish during shutdown. a new response cannot shorten an existing deadline.
-HTTP 429 diagnostics recognise only `QUOTA_EXCEEDED`; other reasons are logged
-as unknown. response bodies and server message text are never logged.
-
-startup replaces the warm library snapshot without forcing fresh Web API
-requests. native rootlist still revalidates. cache only the account ID needed
-for playlist ownership, not the full profile. confirmed membership writes
-invalidate the first cached Web API index page for that collection type.
-a successful new browser approval clears API response caches before the worker
-handles requests, since the grant can belong to another account. saved-grant
-refreshes keep the cache. artwork, local history, and retry deadlines
-are not cleared by approval.
-
-API responses are fresh for five minutes; library pages for six hours.
-stale responses can cover network failures for up to 30 days. library cache
-directories are created once at launch; read paths do not create directories.
-Soloist manages its own volatile playback cache (capped at 512 MiB via
-`--cache-size 512`). persistent application state uses `state.json` without
-legacy format readers. volume changes update playback at once while the state
-file is written once when the drag ends.
+- **virtualization**: library grids, discographies, and track tables virtualize rows with full-height spacers because Clay culls drawing, not layout, and tracks only 100 clip containers.
+- **textures**: icons share one white texture per SVG tinted at draw time. cover textures use a soft 128 MiB RGBA budget (visible and active player covers stay protected); image decoding accepts dimensions up to 4096 px. square cover art is never cropped; dedicated artist and playlist banners may center-crop to fit their header.
+- **native text**: pango/Cairo on Linux, DirectWrite/Direct2D on Windows, CoreText/CoreGraphics on macOS, all on the UI thread with a soft 16 MiB texture budget (see [font behavior](../assets/fonts/FONTS.md)).
+- **API cache and rate limits**: API responses stay fresh for 5 minutes, library pages for 6 hours, and stale fallback bodies up to 30 days. confirmed membership writes invalidate the first cached index page. new browser sign-ins clear API caches while preserving artwork, history, and retry deadlines. the shared atomic Web API retry deadline is persisted in `state.json` and never shortened.
+- **state file**: `state.json` stores window/UI preferences, local playlist pins, retry deadline, Soloist quality setting, and minimal `last_played` track metadata (no client-side queue snapshots).
 
 ## diagnostics and portability
 
-logs contain endpoint shapes, status codes, timings, counts, and state flags.
-never log credentials, API keys, tokens, redirect URLs, account or device IDs,
-raw Soloist stdout/stderr, or response bodies.
+logs record endpoint shapes, status codes, timings, counts, and state flags. never log credentials, API keys, tokens, redirect URLs, account or device IDs, response bodies, or raw Soloist stdout/stderr.
 
-use OS-specific files for platform boundaries. credentials use Secret Service,
-Keychain Services (falling back to a `0600` `credentials.json` in the state
-directory on macOS if Keychain access is denied), or Credential Manager
-directly. refresh tokens never enter subprocess arguments. backend changes keep
-the existing service and slot names.
-MPRIS is Linux-only. type checking another target is not a substitute for
-building and running on that platform.
+platform boundaries stay in OS-specific files. credentials use Secret Service (Linux), Keychain Services with a `0600` `credentials.json` fallback (macOS), or Credential Manager (Windows). MPRIS is Linux-only.

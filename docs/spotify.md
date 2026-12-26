@@ -2,118 +2,37 @@
 
 spoti requires Spotify Premium for local playback.
 
-## separate approvals
+## approvals and credentials
 
-- the personal Web API app handles account reads and supported writes.
-  on first launch spoti shows a setup screen: create an app in the
-  Spotify dashboard, add `http://127.0.0.1:8989/login` as a redirect URI,
-  then paste the 32-character client ID. spoti stores it in the operating
-  system's credential store beside the sign-in grants. `WEB_CLIENT_ID`
-  remains as an override for headless and development use.
-- local playback uses [Spotify Soloist](https://github.com/spotify/soloist),
-  Spotify's official local playback runtime. paste your Soloist API key from
-  the Spotify Developer Dashboard once (or set `SPOTI_SOLOIST_KEY`), let spoti
-  download Soloist, and pair once by selecting `spoti` in Spotify Connect.
-  spoti renews Soloist's 90-day builds silently in the background when idle
-  and rolls back automatically if a new build crashes.
+- **personal Web API app**: handles account reads, Connect control, and library writes. on first launch, create an app in the Spotify Developer Dashboard with `http://127.0.0.1:8989/login` as a redirect URI and paste the 32-character client ID. `WEB_CLIENT_ID` overrides it for headless or dev use.
+- **Spotify Soloist**: handles local audio playback. paste your Soloist API key from the Spotify Developer Dashboard (or set `SPOTI_SOLOIST_KEY`), let spoti download Soloist, and pair once by selecting `spoti` in Spotify Connect.
 
-refresh grants are stored in the operating system's credential store.
-on macOS, if Keychain access is denied or unavailable, spoti falls back
-automatically to a user-only (`0600`) `credentials.json` file in its
-application state directory and keeps using it on later launches.
-sign-in approves both the personal Web API grant and the Spotify session grant
-up front so Spotify-made playlists, What's New, Radio, and play counts work
-immediately. background native reads reuse that saved session grant.
+refresh grants and keys are stored in the OS keyring (with an automatic `0600` `credentials.json` fallback on macOS if Keychain access is denied). sign-in approves both the personal Web API grant and the Spotify session grant up front.
 
 ## Web API quotas
 
-provide a client ID, not an access token. for personal use, each user creates
-an app under their own Spotify developer account and signs in through Spotify.
-spoti obtains that user's tokens; users must not share sign-in grants.
+each personal user must register an app under their own Spotify developer account; users must not share sign-in grants. public distribution with one shared client ID requires Spotify's [extended-quota approval](https://developer.spotify.com/documentation/web-api/concepts/quota-modes).
 
-a public app can use one client ID with separate tokens for each user, but
-public use needs Spotify's extended-quota approval. the personal setup is not
-a substitute for that approval. see [quota modes and eligibility](https://developer.spotify.com/documentation/web-api/concepts/quota-modes).
-
-Spotify has short-term rate limits and separate development-mode quotas.
-endpoints share quota groups. since July 23, 2026, apps under the same developer
-account also share quota. a new token or another client ID under that account
-does not reset it. see [Spotify's quota update](https://developer.spotify.com/blog/2026-07-23-web-api-quota-updates).
-
-fresh library pages are reused for six hours. the profile cache stores only the
-account ID, not the full response. a successful library save or removal clears
-the affected first index page so the next load gets the confirmed state.
-a successful new browser approval clears API response caches so another
-account cannot reuse the old account ID or library pages. artwork,
-local history, and retry deadlines are kept. refreshing a saved grant keeps
-the response cache.
-Web API retry deadlines are saved across restarts. a long wait can still occur
-when Spotify's quota is exhausted; cached content remains available.
+Spotify enforces short-term rate limits and development-mode quotas shared across endpoints and apps under the same developer account (see [Spotify's quota update](https://developer.spotify.com/blog/2026-07-23-web-api-quota-updates)). spoti caches fresh library pages for 6 hours and persists rate-limit retry deadlines in `state.json`; cached content stays browsable while rate-limited.
 
 ## playlist coverage
 
-with saved streaming approval, the playlist list uses Spotify's native
-rootlist. this includes saved Spotify-made playlists such as Release Radar.
-playlist titles, covers, and songs also use the session. folders contribute
-their playlists to the flat grid, but folder rows are not shown.
+with saved session approval, playlists use Spotify's native rootlist, including Spotify-made playlists such as Release Radar. folders flatten into the playlist grid. albums, artists, and saved songs use the Web API (see [Spotify's API access changes](https://developer.spotify.com/blog/2024-11-27-changes-to-the-web-api)).
 
-albums, artists, and saved songs use the personal Web API, while the playlist
-rootlist, What's New, Radio, artist overviews, and album play counts use the
-Spotify session grant.
-
-see [Spotify's API access changes](https://developer.spotify.com/blog/2024-11-27-changes-to-the-web-api).
-
-pins are local to spoti. Spotify's own pins are not synced, so a playlist
-pinned in the official app can appear farther down spoti's list.
+pins are local to spoti and do not sync with Spotify's app pins.
 
 ## queue
 
-select the queue icon beside the device button to open the playback queue.
-the panel shows the current track and upcoming tracks, with the titles,
-artists, and durations already held in memory. select a track to play it.
-closing the panel does not change playback or queue order. right-click a track
-in a track list, search results, or the queue and select **Add to queue**. added
-tracks play in order after existing manual additions, before the remaining
-collection tracks. adding a track does not interrupt playback; duplicates are
-kept.
-
-long queues use a bounded visible list. opening the panel sends no Spotify
-requests and does not download artwork. in narrow windows, the queue uses the
-detail pane until closed. reordering and removal are not supported yet.
+select the queue icon beside the device button to open the live Spotify Connect playback queue pushed by Soloist. selecting an upcoming track plays it while keeping the active album, playlist, or remaining queue context. right-click a track and select **Add to queue** to append it locally via Soloist or remotely via `POST /v1/me/player/queue`. reordering and removal are not supported yet.
 
 ## what's new
 
-select the bell beside search to see recent music from followed artists.
-large square covers have the title, artists, relative release time, play,
-and save controls beside them. play keeps the feed open. select the cover
-or text to open the album. time labels such as "8 hours ago" use Spotify's
-catalog release timestamp, not the time it added an item to the feed.
-right-click a release to play it, save or remove it from the library, add
-all of its tracks to a playlist, copy its link, or open it in Spotify.
+select the bell beside search to view music releases from followed artists within the last seven days (podcasts excluded, deduplicated, sorted newest first). right-click a release to play, save, add to a playlist, copy its link, or open it in Spotify.
 
-the view reads Spotify's internal music-only `queryWhatsNewFeed` route.
-it reuses saved streaming approval without a browser prompt. there is no
-artist scan or public Web API fallback. the view shows catalog release
-dates within the last seven days, removes duplicate album IDs, and sorts
-newest first. podcasts are excluded.
-
-the worker reads 50 feed items per page.
-validated responses are cached per account for six hours and persist across
-restarts. closing the view stops further page requests. a rate limit stops
-loading until the user reopens the view after Spotify's wait period.
-
-this is an internal route. Spotify can replace its persisted-query hash.
-a rejected query remains a visible error rather than starting an artist
-scan. saving and opening albums still use the existing library operations.
+this view uses Spotify's internal `queryWhatsNewFeed` route with the saved session grant (no Web API fallback) and caches validated pages for 6 hours. if Spotify rotates the persisted-query hash, the view shows an error rather than scanning artists.
 
 ## Connect and audio quality
 
-Spotify Soloist registers as a Spotify Connect device named `spoti`. another
-Spotify client can transfer playback to it and send playback, queue, and volume
-commands. the device picker also transfers playback to and controls other
-signed-in devices.
+Soloist registers as a Spotify Connect device named `spoti`. other Spotify clients can transfer playback to it, and spoti's device picker can transfer playback to and control other signed-in Connect devices.
 
-Soloist defaults to **Very high (320 kbps)** with **Normal (-14 LUFS)**
-linear-gain loudness normalization (no dynamic limiter). **Lossless
-(up to 24-bit/44.1 kHz FLAC)** can be enabled in **Playback settings** from
-the account menu and is persisted in `state.json`.
+Soloist defaults to **Very high (320 kbps)** with **Normal (-14 LUFS)** linear-gain loudness normalization. **Lossless (up to 24-bit/44.1 kHz FLAC)** can be enabled in **Playback settings** from the account menu and is saved in `state.json`.
