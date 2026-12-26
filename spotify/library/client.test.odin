@@ -448,3 +448,49 @@ detail_buffer_replays_last_page_without_requests :: proc(t: ^testing.T) {
 	)
 	testing.expect_value(t, client.detail.rows[0].name, "three")
 }
+
+@(test)
+open_detail_inherits_library_membership :: proc(t: ^testing.T) {
+	client: Client
+	client.requests, _ = chan.create_buffered(chan.Chan(Request), 4, context.allocator)
+	defer stop(&client)
+	fake_worker: thread.Thread
+	client.worker, client.state = &fake_worker, .Ready
+	defer {client.worker = nil}
+
+	// An album already in the loaded library shows liked even when opened with preview.saved=false.
+	page_alloc, page_ok := init_arena(&client.pages[.Albums].arena)
+	if !testing.expect(t, page_ok) {return}
+	client.pages[.Albums].items = make([dynamic]Entry, 0, 1, page_alloc)
+	append(
+		&client.pages[.Albums].items,
+		Entry{uri = strings.clone("spotify:album:saved1", page_alloc), saved = true},
+	)
+
+	testing.expect(
+		t,
+		open_detail(&client, .Album, "saved1", Entry{uri = "spotify:album:saved1", saved = false}),
+	)
+	testing.expect(t, client.detail.liked)
+	req, ok := chan.try_recv(client.requests)
+	if testing.expect(t, ok) {
+		defer free_request(req)
+		testing.expect(t, req.saved)
+	}
+
+	// Reopening a buffered album with preview.saved=false preserves liked, and unliking clears it.
+	if det_alloc, det_ok := init_arena(&client.detail.arena); testing.expect(t, det_ok) {
+		client.detail.rows = make([dynamic]Track_Row, 1, det_alloc)
+	}
+	detail_buffer_stash(&client)
+	testing.expect(
+		t,
+		detail_buffer_take(&client, .Album, "saved1", Entry{uri = "spotify:album:saved1"}, true),
+	)
+	testing.expect(t, client.detail.liked)
+	detail_buffer_stash(&client)
+	sync_library_membership(&client, .Album, "saved1", false)
+	testing.expect(t, !client.prev_detail.liked)
+
+}
+

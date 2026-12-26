@@ -704,14 +704,15 @@ open_detail :: proc(client: ^Client, source: Source, id: string, preview: Entry)
 		delete(client.stale_playlist)
 		client.stale_playlist = ""
 	}
+	saved := preview.saved || in_library(client, source, id)
 	// A page left minutes ago reopens with its rows in place: no request,
 	// no paging chain, and the banked scroll offset applies at once.
-	if !stale && detail_buffer_take(client, source, id, preview) {return true}
+	if !stale && detail_buffer_take(client, source, id, preview, saved) {return true}
 	request := Request {
 		kind    = .Detail,
 		source  = source,
 		id      = strings.clone(id),
-		saved   = preview.saved,
+		saved   = saved,
 		refresh = stale,
 	}
 	queue_request(client, &request) or_return
@@ -774,7 +775,7 @@ open_detail :: proc(client: ^Client, source: Source, id: string, preview: Entry)
 			}
 		}
 	}
-	next.liked = preview.saved
+	next.liked = saved
 	next.generation = client.detail.generation + 1
 	request_id := strings.clone(id)
 	detail_buffer_stash(client)
@@ -1024,7 +1025,22 @@ refresh_player_state :: proc(client: ^Client) -> bool {
 // the card; like appends one built from the open detail, stamped now so a
 // just-added collection sorts first. Anything else surfaces on the next
 // full load.
+in_library :: proc(client: ^Client, source: Source, id: string) -> bool {
+	kind, ok := source_kind(source)
+	if !ok {return false}
+	uri := library_uri(source, id, context.temp_allocator)
+	for entry in client.pages[kind].items {
+		if entry.uri == uri {return true}
+	}
+	return false
+}
+
 sync_library_membership :: proc(client: ^Client, source: Source, id: string, liked: bool) {
+	if client.prev_detail.ready &&
+	   client.prev_detail.source == source &&
+	   client.prev_detail.id == id {
+		client.prev_detail.liked = liked
+	}
 	kind, ok := source_kind(source)
 	if !ok {return}
 	uri := library_uri(source, id)
@@ -1098,7 +1114,13 @@ detail_buffer_stash :: proc(client: ^Client) {
 	client.prev_at = time.now()
 }
 
-detail_buffer_take :: proc(client: ^Client, source: Source, id: string, preview: Entry) -> bool {
+detail_buffer_take :: proc(
+	client: ^Client,
+	source: Source,
+	id: string,
+	preview: Entry,
+	saved: bool = false,
+) -> bool {
 	prev := &client.prev_detail
 	if !prev.ready || prev.source != source || prev.id != id {return false}
 	if prev.rows_error != 0 || prev.albums.error != 0 || prev.singles.error != 0 {return false}
@@ -1114,7 +1136,7 @@ detail_buffer_take :: proc(client: ^Client, source: Source, id: string, preview:
 	move_detail(&client.detail, prev)
 	move_detail(prev, &outgoing)
 	client.prev_at = time.now()
-	client.detail.liked = preview.saved
+	client.detail.liked = saved || client.detail.liked
 	if allocator, arena_ok := init_arena(&client.detail.arena); arena_ok {
 		client.detail.image_preview = strings.clone(preview.image, allocator)
 	}
@@ -1371,6 +1393,11 @@ apply :: proc(client: ^Client, result: Result) {
 			destination.has_more,
 		)
 		client.pages_dirty[local.list] = true
+		if client.detail.ready &&
+		   !client.detail.liked &&
+		   in_library(client, client.detail.source, client.detail.id) {
+			client.detail.liked = true
+		}
 		client.state = client.failed ? .Failed : client.remaining_initial > 0 ? .Loading : .Ready
 	case .Release_Feed:
 		apply_releases(client, &local)
@@ -1406,6 +1433,9 @@ apply :: proc(client: ^Client, result: Result) {
 				local.detail.image, local.detail.image_small =
 					local.detail.image_preview, local.detail.image_preview
 			}
+		}
+		if !local.detail.liked && in_library(client, local.source, local.id) {
+			local.detail.liked = true
 		}
 		move_detail(&client.detail, &local.detail)
 		// The changed playlist now matches the server again, so later opens and
