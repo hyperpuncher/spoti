@@ -53,7 +53,7 @@ ICON_NAMES :: []string {
 	"command",
 	"external-link",
 	"radio",
-	"user",
+	"ellipsis",
 	"heart-filled",
 	"rotate-cw",
 	"dot",

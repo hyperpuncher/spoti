@@ -500,7 +500,7 @@ top_bar :: proc(view: View, textures: ^Textures, fx: ^Button_Fx_Ctx, d: f32) {
 		)
 		icon_button(
 			"toolbar_account",
-			"user",
+			"ellipsis",
 			menu_targets(view.menu, clay.ID("toolbar_account")) ? .White : .Muted,
 			textures,
 			fx,
