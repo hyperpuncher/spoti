@@ -19,7 +19,6 @@ CDN :: "soloist-builds.spotifycdn.com"
 ARCHIVE_LIMIT :: i64(80 * 1024 * 1024)
 DAY :: i64(86_400)
 EXPIRY_DAYS :: i64(90)
-RENEW_AFTER_DAYS :: i64(60)
 TRIAL_DURATION :: 5 * time.Minute
 CRASH_LIMIT :: 2
 PROVEN_CRASH_LIMIT :: 3
@@ -30,6 +29,7 @@ Build :: struct {
 	built:   i64,
 	checked: i64,
 	digest:  string,
+	etag:    string,
 }
 
 Bad_Build :: struct {
@@ -48,6 +48,7 @@ Trial :: struct {
 free_build :: proc(build: ^Build) {
 	delete(build.version)
 	delete(build.digest)
+	delete(build.etag)
 	build^ = {}
 }
 
@@ -105,10 +106,41 @@ build_usable :: proc(build: Build, at: i64) -> bool {
 	)
 }
 
-// Check daily during the build's last 30 days, or daily while a newer build
-// that kept crashing holds it back.
-build_due :: proc(build: Build, at: i64, waiting: bool) -> bool {
-	return (waiting || at - build.built >= RENEW_AFTER_DAYS * DAY) && at - build.checked >= DAY
+// Check daily via a zero-body HEAD ETag probe so new Soloist releases are
+// picked up promptly without re-downloading unchanged archives.
+build_due :: proc(build: Build, at: i64) -> bool {
+	return at - build.checked >= DAY
+}
+
+remote_etag :: proc(cancel: ^bool = nil) -> (etag: string, ok: bool) {
+	artifact := artifact_name() or_return
+	url := fmt.tprintf("https://%s/%s", CDN, artifact)
+	return http.head_etag(url, CDN, cancel)
+}
+
+// Daily zero-body HEAD ETag probe; stages pending.json only when the remote
+// archive changed and produces a new, non-bad build.
+check_for_update :: proc(builds_dir: string, build: ^Build, trial: Trial, cancel: ^bool) -> bool {
+	at := now_unix()
+	if !build_due(build^, at) {return false}
+	etag := remote_etag(cancel) or_return
+	defer delete(etag)
+	build.checked = at
+	_ = save_pointer(builds_dir, "current.json", build^)
+	if build.etag != "" && etag == build.etag {return false}
+	fresh := download_build(builds_dir, cancel) or_return
+	defer free_build(&fresh)
+	if fresh.digest != build.digest && !trial_is_bad(trial, fresh.digest) {
+		_ = save_pointer(builds_dir, "pending.json", fresh)
+		log.infof("soloist staged background update version=%s", fresh.version)
+		return true
+	}
+	if fresh.digest == build.digest && fresh.etag != "" && fresh.etag != build.etag {
+		delete(build.etag)
+		build.etag, fresh.etag = fresh.etag, ""
+		_ = save_pointer(builds_dir, "current.json", build^)
+	}
+	return false
 }
 
 build_exe_path :: proc(root: string, build: Build, allocator := context.allocator) -> string {
@@ -131,11 +163,6 @@ trial_on_trial :: proc(trial: Trial, digest: string) -> bool {
 
 trial_is_bad :: proc(trial: Trial, digest: string) -> bool {
 	for b in trial.bad {if b.digest == digest {return true}}
-	return false
-}
-
-trial_waiting :: proc(trial: Trial, build: Build) -> bool {
-	for b in trial.bad {if b.built > build.built {return true}}
 	return false
 }
 
@@ -417,6 +444,8 @@ download_build :: proc(
 	defer if !ok {_ = os.remove_all(stage)}
 	archive := fmt.tprintf("%s/%s", stage, artifact)
 	url := fmt.tprintf("https://%s/%s", CDN, artifact)
+	etag: string
+	defer if !ok {delete(etag)}
 	status, downloaded := http.download_file(
 		url,
 		archive,
@@ -425,6 +454,7 @@ download_build :: proc(
 		cancel,
 		progress,
 		progress_user,
+		&etag,
 	)
 	if !downloaded || status != 200 {
 		log.errorf("soloist download failed status=%d", status)
@@ -481,6 +511,7 @@ download_build :: proc(
 		built   = built,
 		checked = at,
 		digest  = digest,
+		etag    = etag,
 	}
 	log.infof("soloist downloaded version=%s", build.version)
 	return build, true

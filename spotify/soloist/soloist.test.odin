@@ -26,9 +26,9 @@ parse_version_and_expiry_enforce_90_day_window :: proc(t: ^testing.T) {
 		digest  = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 	}
 	testing.expect(t, build_usable(b, now))
-	testing.expect(t, build_due(b, now, false))
+	testing.expect(t, build_due(b, now))
 	b.checked = now - 60
-	testing.expect(t, !build_due(b, now, false))
+	testing.expect(t, !build_due(b, now))
 }
 
 @(test)

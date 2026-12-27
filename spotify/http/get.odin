@@ -22,9 +22,10 @@ Options :: struct {
 	cancel:      ^bool, // optional worker cancellation, observed by curl during transfer
 }
 
-// Header metadata one curl header callback collects (currently Retry-After on 429).
+// Header metadata one curl header callback collects (Retry-After on 429, ETag on downloads).
 Header_Capture :: struct {
 	retry_after: ^int,
+	etag:        ^string,
 }
 
 read_headers :: proc "c" (input: [^]u8, size, count: c.size_t, user: rawptr) -> c.size_t {
@@ -35,6 +36,10 @@ read_headers :: proc "c" (input: [^]u8, size, count: c.size_t, user: rawptr) -> 
 	line := strings.trim_space(string(input[:length]))
 	if strings.has_prefix(line, "HTTP/") {
 		if capture.retry_after != nil {capture.retry_after^ = 0}
+		if capture.etag != nil {
+			delete(capture.etag^)
+			capture.etag^ = ""
+		}
 		return length
 	}
 	if capture.retry_after != nil &&
@@ -42,6 +47,13 @@ read_headers :: proc "c" (input: [^]u8, size, count: c.size_t, user: rawptr) -> 
 	   strings.equal_fold(line[:12], "Retry-After:") {
 		if seconds, valid := range_number(strings.trim_space(line[12:])); valid {
 			capture.retry_after^ = seconds
+		}
+	}
+	if capture.etag != nil && len(line) >= 5 && strings.equal_fold(line[:5], "ETag:") {
+		value := strings.trim_space(line[5:])
+		if len(value) > 0 && len(value) <= 128 {
+			delete(capture.etag^)
+			capture.etag^ = strings.clone(value)
 		}
 	}
 	return length
@@ -422,6 +434,71 @@ download_progress :: proc "c" (
 	return 0
 }
 
+@(private)
+open_pinned_https :: proc(
+	address, allowed_host: string,
+	timeout_s: c.long,
+) -> (
+	client: ^curl.CURL,
+	allowed_prefix: string,
+	ok: bool,
+) {
+	if !strings.has_prefix(address, "https://") || strings.contains(address, "\x00") {return}
+	allowed_prefix = allowed_host != "" ? fmt.tprintf("https://%s/", allowed_host) : ""
+	if allowed_prefix != "" && !strings.has_prefix(address, allowed_prefix) {return}
+	client = open_handle()
+	if client == nil {return}
+	defer if !ok {curl.easy_cleanup(client)}
+	c_address := strings.clone_to_cstring(address, context.temp_allocator)
+	if curl.easy_setopt(client, .URL, c_address) != .E_OK ||
+	   curl.easy_setopt(client, .FOLLOWLOCATION, c.long(1)) != .E_OK ||
+	   curl.easy_setopt(client, .REDIR_PROTOCOLS_STR, cstring("https")) != .E_OK ||
+	   curl.easy_setopt(client, .MAXREDIRS, c.long(5)) != .E_OK ||
+	   curl.easy_setopt(client, .TIMEOUT, timeout_s) != .E_OK {return}
+	return client, allowed_prefix, true
+}
+
+@(private)
+check_effective_host :: proc(client: ^curl.CURL, allowed_prefix: string) -> bool {
+	if allowed_prefix == "" {return true}
+	effective: cstring
+	if curl.easy_getinfo(client, .EFFECTIVE_URL, &effective) != .E_OK || effective == nil {
+		return false
+	}
+	return strings.has_prefix(string(effective), allowed_prefix)
+}
+
+// Fetches the ETag header of an HTTPS resource via a zero-body HEAD request.
+head_etag :: proc(address, allowed_host: string, cancel: ^bool = nil) -> (etag: string, ok: bool) {
+	client, allowed_prefix := open_pinned_https(address, allowed_host, 15) or_return
+	defer curl.easy_cleanup(client)
+	capture := Header_Capture {
+		etag = &etag,
+	}
+	defer if !ok {
+		delete(etag)
+		etag = ""
+	}
+	if curl.easy_setopt(client, .NOBODY, c.long(1)) != .E_OK ||
+	   curl.easy_setopt(client, .HEADERFUNCTION, read_headers) != .E_OK ||
+	   curl.easy_setopt(client, .HEADERDATA, &capture) != .E_OK {return}
+	if cancel != nil {
+		if curl.easy_setopt(client, .NOPROGRESS, c.long(0)) != .E_OK ||
+		   curl.easy_setopt(client, .XFERINFOFUNCTION, transfer_progress) != .E_OK ||
+		   curl.easy_setopt(client, .XFERINFODATA, cancel) != .E_OK {return}
+	}
+	started := time.now()
+	if err := curl.easy_perform(client); err != .E_OK {
+		diagnostic.http(address, -1, 0, elapsed_ms(started), curl_error = int(err))
+		return
+	}
+	code: c.long
+	if curl.easy_getinfo(client, .RESPONSE_CODE, &code) != .E_OK {return}
+	if !check_effective_host(client, allowed_prefix) {return}
+	diagnostic.http(address, int(code), 0, elapsed_ms(started))
+	return etag, code == 200 && len(etag) > 0
+}
+
 // Streams an HTTPS download straight to disk with bounded size and progress.
 download_file :: proc(
 	address, dest_path, allowed_host: string,
@@ -429,15 +506,12 @@ download_file :: proc(
 	cancel: ^bool = nil,
 	progress: Download_Progress = nil,
 	progress_user: rawptr = nil,
+	etag: ^string = nil,
 ) -> (
 	status: int,
 	ok: bool,
 ) {
-	if !strings.has_prefix(address, "https://") || strings.contains(address, "\x00") {return}
-	allowed_prefix := allowed_host != "" ? fmt.tprintf("https://%s/", allowed_host) : ""
-	if allowed_prefix != "" && !strings.has_prefix(address, allowed_prefix) {return}
-	client := open_handle()
-	if client == nil {return}
+	client, allowed_prefix := open_pinned_https(address, allowed_host, 180) or_return
 	defer curl.easy_cleanup(client)
 	file, open_err := os.open(dest_path, {.Write, .Create, .Trunc})
 	if open_err != nil {return}
@@ -445,7 +519,6 @@ download_file :: proc(
 		_ = os.close(file)
 		if !ok {_ = os.remove(dest_path)}
 	}
-	c_address := strings.clone_to_cstring(address, context.temp_allocator)
 	state := Download_State {
 		file          = file,
 		limit         = limit,
@@ -453,16 +526,18 @@ download_file :: proc(
 		progress      = progress,
 		progress_user = progress_user,
 	}
-	if curl.easy_setopt(client, .URL, c_address) != .E_OK ||
-	   curl.easy_setopt(client, .FOLLOWLOCATION, c.long(1)) != .E_OK ||
-	   curl.easy_setopt(client, .REDIR_PROTOCOLS_STR, cstring("https")) != .E_OK ||
-	   curl.easy_setopt(client, .MAXREDIRS, c.long(5)) != .E_OK ||
-	   curl.easy_setopt(client, .TIMEOUT, c.long(180)) != .E_OK ||
-	   curl.easy_setopt(client, .WRITEFUNCTION, write_download) != .E_OK ||
+	if curl.easy_setopt(client, .WRITEFUNCTION, write_download) != .E_OK ||
 	   curl.easy_setopt(client, .WRITEDATA, &state) != .E_OK ||
 	   curl.easy_setopt(client, .NOPROGRESS, c.long(0)) != .E_OK ||
 	   curl.easy_setopt(client, .XFERINFOFUNCTION, download_progress) != .E_OK ||
 	   curl.easy_setopt(client, .XFERINFODATA, &state) != .E_OK {return}
+	capture := Header_Capture {
+		etag = etag,
+	}
+	if etag != nil {
+		if curl.easy_setopt(client, .HEADERFUNCTION, read_headers) != .E_OK ||
+		   curl.easy_setopt(client, .HEADERDATA, &capture) != .E_OK {return}
+	}
 	started := time.now()
 	if err := curl.easy_perform(client); err != .E_OK {
 		diagnostic.http(
@@ -476,13 +551,7 @@ download_file :: proc(
 	}
 	code: c.long
 	if curl.easy_getinfo(client, .RESPONSE_CODE, &code) != .E_OK {return 0, false}
-	if allowed_prefix != "" {
-		effective: cstring
-		if curl.easy_getinfo(client, .EFFECTIVE_URL, &effective) != .E_OK || effective == nil {
-			return int(code), false
-		}
-		if !strings.has_prefix(string(effective), allowed_prefix) {return int(code), false}
-	}
+	if !check_effective_host(client, allowed_prefix) {return int(code), false}
 	diagnostic.http(address, int(code), int(state.written), elapsed_ms(started))
 	return int(code), code == 200
 }

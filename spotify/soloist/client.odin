@@ -483,7 +483,7 @@ run_session :: proc(
 	_ = send_simple(&ws, "get_auth_state", &c.stop_flag)
 
 	proved := !owns_child || !trial_on_trial(trial^, build.digest)
-	last_update_check := time.now()
+	next_update_check := time.tick_add(time.tick_now(), 10 * time.Second)
 	staged_update := owns_child && os.exists(fmt.tprintf("%s/pending.json", builds_dir))
 	is_active := false
 	// Soloist emits auth_state(logged_in=false) for ~200ms while restoring a
@@ -507,23 +507,11 @@ run_session :: proc(
 				proved = true
 			}
 
-			// Seamless background 90-day renewal: download silently into pending.json
-			// without interrupting playback, and swap only while inactive.
-			if !staged_update && time.since(last_update_check) >= time.Hour {
-				last_update_check = time.now()
-				at := now_unix()
-				if build_due(build^, at, trial_waiting(trial^, build^)) {
-					build.checked = at
-					_ = save_pointer(builds_dir, "current.json", build^)
-					if fresh, ok := download_build(builds_dir, &c.stop_flag); ok {
-						if fresh.digest != build.digest && !trial_is_bad(trial^, fresh.digest) {
-							_ = save_pointer(builds_dir, "pending.json", fresh)
-							staged_update = true
-							log.infof("soloist staged background update version=%s", fresh.version)
-						}
-						free_build(&fresh)
-					}
-				}
+			// Seamless background updates: daily zero-body HEAD ETag check, download
+			// silently into pending.json on change, and swap only while inactive.
+			if !staged_update && time.tick_diff(time.tick_now(), next_update_check) <= 0 {
+				next_update_check = time.tick_add(time.tick_now(), 24 * time.Hour)
+				staged_update = check_for_update(builds_dir, build, trial^, &c.stop_flag)
 			}
 			if staged_update && !is_active {
 				log.info("soloist applying staged update while idle")
