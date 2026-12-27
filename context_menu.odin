@@ -70,6 +70,7 @@ MENU_ICON_GAP :: 8
 
 Context_Menu :: struct {
 	open:         bool,
+	anchored:     bool, // re-place below target each frame instead of staying at point
 	point:        sdl.FPoint,
 	target:       clay.ElementId, // highlighted element while open, or zero
 	track:        int, // detail row index, or -1 for cards
@@ -139,10 +140,16 @@ place_context_menu :: proc(
 	x, y: f32,
 ) {
 	width, height := context_menu_metrics(menu, state, d)
-	x = menu.point.x
+	point := menu.point
+	if menu.anchored && menu.target.id != 0 {
+		if data := clay.GetElementData(menu.target); data.found {
+			point = {data.boundingBox.x, data.boundingBox.y + data.boundingBox.height + 4 * d}
+		}
+	}
+	x = point.x
 	if x + width > viewport_width {x -= width}
 	x = clamp(x, 0, max(0, viewport_width - width))
-	y = menu.point.y
+	y = point.y
 	if y + height > viewport_height {y -= height}
 	y = clamp(y, 0, max(0, viewport_height - height))
 	return
@@ -167,9 +174,11 @@ open_context_menu :: proc(
 	uri: string = "",
 	track: int = -1,
 	target: clay.ElementId = {},
+	anchored: bool = false,
 ) {
 	free_context_menu(menu)
 	menu.open = true
+	menu.anchored = anchored
 	menu.point = point
 	menu.target = target
 	menu.track = track
@@ -262,12 +271,8 @@ open_release_menu :: proc(menu: ^Context_Menu, point: sdl.FPoint, uri: string, s
 	)
 }
 
-open_account_menu :: proc(menu: ^Context_Menu, anchor: clay.BoundingBox, d: f32) {
-	open_context_menu(
-		menu,
-		{anchor.x, anchor.y + anchor.height + 4 * d},
-		target = clay.ID("toolbar_account"),
-	)
+open_account_menu :: proc(menu: ^Context_Menu) {
+	open_context_menu(menu, {}, target = clay.ID("toolbar_account"), anchored = true)
 	set_menu(
 		menu,
 		[]Menu_Entry {

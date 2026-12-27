@@ -659,6 +659,7 @@ Frame :: struct {
 	right_clicked:  bool,
 	space_pressed:  bool,
 	middle_clicked: bool,
+	resized:        bool,
 	redraw:         bool,
 	mouse:          sdl.FPoint,
 	buttons:        sdl.MouseButtonFlags,
@@ -905,7 +906,7 @@ main :: proc() {
 			app.sidebar_motion.animating ||
 			fades_animating ||
 			app.pending_redraw
-		app.pending_redraw = false
+		app.pending_redraw = frame.resized
 		app.first_frame = false
 		if !app.running {break}
 		if app.preview_setup {

@@ -264,8 +264,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				app.pending_redraw = true
 			}
 		} else if click_hit("toolbar_account", press, release) {
-			anchor := clay.GetElementData(clay.ID("toolbar_account")).boundingBox
-			open_account_menu(&app.menu, anchor, frame.density)
+			open_account_menu(&app.menu)
 		} else if click_hit("toolbar_releases", press, release) {
 			if !app.library_client.release_feed.open {nav_save_scroll(&app.nav, detail_scroll_y())}
 			was_open := app.library_client.release_feed.open

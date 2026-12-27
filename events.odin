@@ -124,13 +124,19 @@ app_events :: proc(app: ^App, frame: ^Frame) -> (bool, bool) {
 				app.running = false
 			case .WINDOW_EXPOSED, .WINDOW_SHOWN, .WINDOW_RESTORED:
 				app.first_frame = true
-			case .WINDOW_FOCUS_LOST,
-			     .WINDOW_HIDDEN,
-			     .WINDOW_MINIMIZED,
-			     .WINDOW_RESIZED,
-			     .WINDOW_PIXEL_SIZE_CHANGED,
-			     .WINDOW_DISPLAY_SCALE_CHANGED:
+			case .WINDOW_FOCUS_LOST, .WINDOW_HIDDEN, .WINDOW_MINIMIZED:
 				app.press_point = nil
+			case .WINDOW_RESIZED,
+			     .WINDOW_PIXEL_SIZE_CHANGED,
+			     .WINDOW_DISPLAY_SCALE_CHANGED,
+			     .WINDOW_MAXIMIZED,
+			     .WINDOW_ENTER_FULLSCREEN,
+			     .WINDOW_LEAVE_FULLSCREEN:
+				app.press_point = nil
+				frame.resized = true
+				if app.menu.open && !app.menu.anchored {
+					free_context_menu(&app.menu)
+				}
 			case .SYSTEM_THEME_CHANGED:
 				next_dark := system_dark()
 				if next_dark != app.theme_dark {
