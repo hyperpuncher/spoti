@@ -12,7 +12,8 @@ vet_flags := "-vet -vet-cast -vet-style -vet-semicolon -vet-tabs -vet-atomic-acc
 linker_flags := env("SPOTI_LINKER_FLAGS", if os() == "macos" { "-L$(brew --prefix)/lib" } else { "" })
 extra_linker_flags := if linker_flags == "" { "" } else { '-extra-linker-flags:"' + linker_flags + '"' }
 release_linker_flags := if os() == "linux" { if linker_flags == "" { '-extra-linker-flags:"-s"' } else { '-extra-linker-flags:"' + linker_flags + ' -s"' } } else { extra_linker_flags }
-release_flags := "-o:speed -source-code-locations:filename" + if os() == "linux" { " -no-rpath" } else { "" }
+app_version := env("SPOTI_VERSION", `git describe --tags --always 2>/dev/null || echo dev`)
+release_flags := "-o:speed -source-code-locations:filename -define:SPOTI_VERSION=" + app_version + if os() == "linux" { " -no-rpath" } else { "" }
 binary := "build/spoti" + exe
 # Dev-only affordances such as the on-screen fps counter. Release builds
 # stay clean unless SPOTI_DEBUG is set in the environment at runtime.

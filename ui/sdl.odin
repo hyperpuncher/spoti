@@ -11,6 +11,7 @@ import sdl "vendor:sdl3"
 // On-screen fps is a development aid: dev builds define it in, release
 // builds only show it with SPOTI_DEBUG set in the environment.
 SPOTI_DEBUG :: #config(SPOTI_DEBUG, false)
+APP_VERSION :: #config(SPOTI_VERSION, "dev")
 
 Cursor_Kind :: enum {
 	Default,
@@ -43,7 +44,7 @@ State :: struct {
 }
 
 open :: proc(title: cstring, width, height: int) -> (state: State, ok: bool) {
-	_ = sdl.SetAppMetadata("spoti", "0.1.0", "app.spoti")
+	_ = sdl.SetAppMetadata("spoti", APP_VERSION, "app.spoti")
 	when ODIN_OS == .Linux {
 		// Override wayland,x11 in the environment: XWayland is not a fallback.
 		if !sdl.SetHintWithPriority(sdl.HINT_VIDEO_DRIVER, "wayland", .OVERRIDE) {

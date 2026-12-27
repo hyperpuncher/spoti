@@ -227,6 +227,8 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 					app_sign_out(app, frame, reset_client_id = false)
 				case .Change_Client_ID:
 					app_sign_out(app, frame, reset_client_id = true)
+				case .Open_Source:
+					_ = sdl.OpenURL(SPOTI_REPO_URL)
 				case .Sort_Option:
 					sort := app.menu.entries[index].sort
 					if app.app_state.sort[app.filter] != sort {

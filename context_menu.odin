@@ -10,6 +10,8 @@ import sdl "vendor:sdl3"
 
 MENU_ITEMS_MAX :: 7
 
+SPOTI_REPO_URL :: "https://github.com/hyperpuncher/spoti"
+
 Menu_Item :: enum {
 	Pin,
 	Unpin,
@@ -27,6 +29,7 @@ Menu_Item :: enum {
 	Local_Playback,
 	Sign_Out,
 	Change_Client_ID,
+	Open_Source,
 	Sort_Option,
 }
 
@@ -54,6 +57,7 @@ MENU_SPECS := [Menu_Item]Menu_Spec {
 	.Local_Playback       = {"Playback Settings", "speaker", false},
 	.Sign_Out             = {"Sign Out", "log-out", true},
 	.Change_Client_ID     = {"Change Client ID", "key-round", false},
+	.Open_Source          = {"Source", "code-xml", false},
 	.Sort_Option          = {"", "check", false},
 }
 
@@ -67,6 +71,11 @@ Menu_Entry :: struct {
 menu_entry_label :: proc(entry: Menu_Entry) -> string {
 	if entry.action == .Sort_Option {return sort_name(entry.sort)}
 	return MENU_SPECS[entry.action].label
+}
+
+menu_entry_detail :: proc(entry: Menu_Entry) -> string {
+	if entry.action == .Open_Source {return ui.APP_VERSION}
+	return ""
 }
 
 MENU_PAD :: 5
@@ -102,6 +111,16 @@ set_menu :: proc(menu: ^Context_Menu, entries: []Menu_Entry) {
 	menu.count = len(entries)
 }
 
+@(private)
+menu_text_width :: proc(state: ^ui.State, text: string, d: f32) -> f32 {
+	if state != nil {
+		if measured, _ := ui.text_size(state, text, f32(FONT_BODY) * d); measured > 0 {
+			return measured
+		}
+	}
+	return f32(len(text)) * 7 * d
+}
+
 context_menu_metrics :: proc(
 	menu: ^Context_Menu,
 	state: ^ui.State,
@@ -114,15 +133,11 @@ context_menu_metrics :: proc(
 	separators := 0
 	for entry, index in menu.entries[:menu.count] {
 		if index > 0 && entry.separator {separators += 1}
-		label := menu_entry_label(entry)
-		w := f32(len(label)) * 7 * d
-		if state != nil {
-			if measured, _ := ui.text_size(state, label, f32(FONT_BODY) * d); measured > 0 {
-				w = measured
-			}
-		}
+		w := menu_text_width(state, menu_entry_label(entry), d)
 		if entry.action == .Add_To_Playlist {
 			w += f32(2 * MENU_ICON_GAP + MENU_ICON_SIZE) * d
+		} else if detail := menu_entry_detail(entry); detail != "" {
+			w += f32(2 * MENU_ICON_GAP) * d + menu_text_width(state, detail, d)
 		}
 		widest = max(widest, w)
 	}
@@ -287,6 +302,7 @@ open_account_menu :: proc(menu: ^Context_Menu) {
 		[]Menu_Entry {
 			{action = .Local_Playback},
 			{action = .Change_Client_ID},
+			{action = .Open_Source},
 			{action = .Sign_Out, separator = true},
 		},
 	)
@@ -393,6 +409,12 @@ context_menu :: proc(
 						"chevron-right",
 						hovered || menu.picker_open ? .White : .Muted,
 						d,
+					)
+				} else if detail := menu_entry_detail(entry); detail != "" {
+					if clay.UI()({layout = {sizing = {width = clay.SizingGrow()}}}) {}
+					clay.Text(
+						detail,
+						{fontSize = FONT_BODY, textColor = theme.muted, wrapMode = .None},
 					)
 				}
 			}

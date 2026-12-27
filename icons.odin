@@ -61,6 +61,7 @@ ICON_NAMES :: []string {
 	"circle-minus",
 	"key-round",
 	"log-out",
+	"code-xml",
 }
 
 // Tint lives in the texture color mod, not the pixels, so a theme switch

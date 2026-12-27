@@ -770,8 +770,11 @@ main :: proc() {
 			do_reset = true
 		case "--preview-setup":
 			when SPOTI_DEBUG {preview_setup = true}
+		case "--version":
+			fmt.println(ui.APP_VERSION)
+			return
 		case "-h", "--help":
-			fmt.println("usage: spoti [-v|--verbose] [--logout] [--reset] [-h|--help]")
+			fmt.println("usage: spoti [-v|--verbose] [--version] [--logout] [--reset] [-h|--help]")
 			return
 		}
 	}
