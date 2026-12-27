@@ -27,6 +27,7 @@ Menu_Item :: enum {
 	Local_Playback,
 	Sign_Out,
 	Change_Client_ID,
+	Sort_Option,
 }
 
 Menu_Spec :: struct {
@@ -53,11 +54,19 @@ MENU_SPECS := [Menu_Item]Menu_Spec {
 	.Local_Playback       = {"Playback Settings", "speaker", false},
 	.Sign_Out             = {"Sign Out", "log-out", true},
 	.Change_Client_ID     = {"Change Client ID", "key-round", false},
+	.Sort_Option          = {"", "check", false},
 }
 
 Menu_Entry :: struct {
 	action:    Menu_Item,
 	separator: bool, // subtle hairline divider rendered above this entry
+	sort:      Sort, // payload for .Sort_Option entries
+	checked:   bool, // shows a green checkmark in the icon slot
+}
+
+menu_entry_label :: proc(entry: Menu_Entry) -> string {
+	if entry.action == .Sort_Option {return sort_name(entry.sort)}
+	return MENU_SPECS[entry.action].label
 }
 
 MENU_PAD :: 5
@@ -105,7 +114,7 @@ context_menu_metrics :: proc(
 	separators := 0
 	for entry, index in menu.entries[:menu.count] {
 		if index > 0 && entry.separator {separators += 1}
-		label := MENU_SPECS[entry.action].label
+		label := menu_entry_label(entry)
 		w := f32(len(label)) * 7 * d
 		if state != nil {
 			if measured, _ := ui.text_size(state, label, f32(FONT_BODY) * d); measured > 0 {
@@ -283,6 +292,23 @@ open_account_menu :: proc(menu: ^Context_Menu) {
 	)
 }
 
+open_sort_menu :: proc(menu: ^Context_Menu, kind: library.Kind, current: Sort) {
+	open_context_menu(menu, {}, target = clay.ID("sort_button"), anchored = true)
+	entries: [len(Sort)]Menu_Entry
+	count := 0
+	allowed := ALLOWED_SORTS[kind]
+	for sort in SORT_MENU_ORDER {
+		if sort not_in allowed {continue}
+		entries[count] = {
+			action  = .Sort_Option,
+			sort    = sort,
+			checked = sort == current,
+		}
+		count += 1
+	}
+	set_menu(menu, entries[:count])
+}
+
 context_menu :: proc(
 	menu: ^Context_Menu,
 	textures: ^Textures,
@@ -350,12 +376,13 @@ context_menu :: proc(
 				cornerRadius = clay.CornerRadiusAll(5 * d),
 			},
 			) {
-				menu_icon_slot(textures, spec.icon, icon_tint, d)
+				icon_name := entry.action == .Sort_Option && !entry.checked ? "" : spec.icon
+				menu_icon_slot(textures, icon_name, entry.checked ? .Green : icon_tint, d)
 				clay.Text(
-					spec.label,
+					menu_entry_label(entry),
 					{
 						fontSize = FONT_BODY,
-						textColor = spec.destructive ? theme.danger : theme.text,
+						textColor = spec.destructive ? theme.danger : entry.checked ? theme.green : theme.text,
 						wrapMode = .None,
 					},
 				)
@@ -387,7 +414,7 @@ menu_icon_slot :: proc(textures: ^Textures, name: string, tint: Icon_Tint, d: f3
 		},
 	},
 	) {
-		icon_element(textures, name, tint, MENU_ICON_SIZE * d)
+		if name != "" {icon_element(textures, name, tint, MENU_ICON_SIZE * d)}
 	}
 }
 

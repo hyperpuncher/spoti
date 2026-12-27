@@ -227,6 +227,19 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 					app_sign_out(app, frame, reset_client_id = false)
 				case .Change_Client_ID:
 					app_sign_out(app, frame, reset_client_id = true)
+				case .Sort_Option:
+					sort := app.menu.entries[index].sort
+					if app.app_state.sort[app.filter] != sort {
+						app.app_state.sort[app.filter] = sort
+						library.set_index_order(
+							&app.library_client,
+							app.filter,
+							index_order_for(sort),
+						)
+						scroll_reset_area(&app.smooth, .Grid)
+						app.order_dirty = true
+						app.state_dirty = true
+					}
 				}
 				break
 			}
@@ -340,12 +353,7 @@ app_click :: proc(app: ^App, frame: ^Frame, visible: Frame_Visible) {
 				break
 			}
 		} else if click_hit("sort_button", press, release) {
-			next := app.app_state.sort[app.filter] == .Default ? Sort.Played : Sort.Default
-			app.app_state.sort[app.filter] = next
-			library.set_index_order(&app.library_client, app.filter, index_order_for(next))
-			scroll_reset_area(&app.smooth, .Grid)
-			app.order_dirty = true
-			app.state_dirty = true
+			open_sort_menu(&app.menu, app.filter, app.app_state.sort[app.filter])
 		} else if click_hit("setup_redirect", press, release) {
 			c_uri := strings.clone_to_cstring(oauth.WEB_REDIRECT_URI)
 			defer delete(c_uri)

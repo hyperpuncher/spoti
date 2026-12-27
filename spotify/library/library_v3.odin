@@ -21,6 +21,10 @@ LIBRARY_V3_FILTERS := #partial [Kind]string {
 LIBRARY_V3_ORDERS := [Index_Order]string {
 	.Recently_Added = "Recently Added",
 	.Recents        = "Recents",
+	.Alphabetical   = "Alphabetical",
+	.Creator        = "Creator",
+	.Custom_Order   = "Custom Order",
+	.Release_Date   = "Release Date",
 }
 
 library_v3_cache_key :: proc(kind: Kind, order: Index_Order, offset: int) -> string {

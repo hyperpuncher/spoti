@@ -22,6 +22,10 @@ Kind :: enum {
 Index_Order :: enum {
 	Recently_Added,
 	Recents,
+	Alphabetical,
+	Creator,
+	Custom_Order,
+	Release_Date,
 }
 
 // One library card: a playlist, album or artist with its cover and metadata.

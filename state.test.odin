@@ -97,3 +97,23 @@ state_last_played_round_trips_and_rejects_bad_values :: proc(t: ^testing.T) {
 	testing.expect_value(t, bad.last_played.cover, "")
 	testing.expect_value(t, bad.last_collection, "")
 }
+
+@(test)
+sorts_sanitize_per_tab :: proc(t: ^testing.T) {
+	// Valid per-tab sorts round-trip; unsupported tab/sort pairs fall back to Default.
+	valid := parse_state(
+		`{"sort":{"Playlists":"Custom","Albums":"Release_Date","Artists":"Alphabetical"}}`,
+	)
+	defer free_state(&valid)
+	testing.expect_value(t, valid.sort[.Playlists], Sort.Custom)
+	testing.expect_value(t, valid.sort[.Albums], Sort.Release_Date)
+	testing.expect_value(t, valid.sort[.Artists], Sort.Alphabetical)
+
+	invalid := parse_state(
+		`{"sort":{"Playlists":"Release_Date","Albums":"Custom","Artists":"Creator"}}`,
+	)
+	defer free_state(&invalid)
+	testing.expect_value(t, invalid.sort[.Playlists], Sort.Default)
+	testing.expect_value(t, invalid.sort[.Albums], Sort.Default)
+	testing.expect_value(t, invalid.sort[.Artists], Sort.Default)
+}

@@ -68,24 +68,54 @@ free_state :: proc(app_state: ^State) {
 	app_state^ = {}
 }
 
-// Card order per library tab. Maps to Pathfinder libraryV3 server sort
-// ("Recently Added" vs "Recents").
+// Card order per library tab. Maps to Pathfinder libraryV3 server sorts.
 Sort :: enum {
 	Default, // Recently added
 	Played, // Recents
+	Alphabetical,
+	Creator, // Playlists, Albums
+	Custom, // Custom order (Playlists)
+	Release_Date, // Albums
 }
 
+Sort_Set :: bit_set[Sort]
+
+@(rodata)
 SORT_NAMES := [Sort]string {
-	.Default = "Recently added",
-	.Played  = "Recents",
+	.Default      = "Recently added",
+	.Played       = "Recents",
+	.Alphabetical = "Alphabetical",
+	.Creator      = "Creator",
+	.Custom       = "Custom order",
+	.Release_Date = "Release date",
 }
+
+@(rodata)
+SORT_INDEX_ORDERS := [Sort]library.Index_Order {
+	.Default      = .Recently_Added,
+	.Played       = .Recents,
+	.Alphabetical = .Alphabetical,
+	.Creator      = .Creator,
+	.Custom       = .Custom_Order,
+	.Release_Date = .Release_Date,
+}
+
+@(rodata)
+ALLOWED_SORTS := #partial [library.Kind]Sort_Set {
+	.Playlists = {.Played, .Default, .Alphabetical, .Creator, .Custom},
+	.Albums    = {.Played, .Default, .Alphabetical, .Creator, .Release_Date},
+	.Artists   = {.Played, .Default, .Alphabetical},
+}
+
+@(rodata)
+SORT_MENU_ORDER := [?]Sort{.Played, .Default, .Alphabetical, .Creator, .Custom, .Release_Date}
 
 sort_name :: proc(sort: Sort) -> string {
 	return SORT_NAMES[sort]
 }
 
 index_order_for :: proc(sort: Sort) -> library.Index_Order {
-	return sort == .Played ? .Recents : .Recently_Added
+	return SORT_INDEX_ORDERS[sort]
 }
 
 index_orders_from_state :: proc(
@@ -122,6 +152,12 @@ sanitize_state :: proc(app_state: ^State) {
 	app_state.sidebar_width = clamp(app_state.sidebar_width, SIDEBAR_MIN, SIDEBAR_MAX)
 	app_state.volume = clamp(app_state.volume, 0, 1)
 	app_state.web_api_resume_ns = max(0, app_state.web_api_resume_ns)
+	for kind in library.Kind {
+		allowed := ALLOWED_SORTS[kind]
+		if allowed != {} && app_state.sort[kind] not_in allowed {
+			app_state.sort[kind] = .Default
+		}
+	}
 	prune_strings(&app_state.pinned, MAX_PINNED)
 	clear_unless_uri(
 		&app_state.last_collection,
