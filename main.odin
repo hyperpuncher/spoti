@@ -924,6 +924,8 @@ main :: proc() {
 					c_token := strings.clone_to_cstring(token, context.temp_allocator)
 					_ = sdl.setenv_unsafe("XDG_ACTIVATION_TOKEN", c_token, true)
 				}
+			} else {
+				_ = token
 			}
 			if .MINIMIZED in sdl.GetWindowFlags(app.state.window) {
 				_ = sdl.RestoreWindow(app.state.window)

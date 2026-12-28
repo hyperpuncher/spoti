@@ -6,7 +6,6 @@ package main
 
 import "core:c"
 import "core:fmt"
-import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:sys/posix"
@@ -52,7 +51,7 @@ instance_acquire :: proc(inst: ^Single_Instance) -> bool {
 	sock_path := instance_socket_path()
 	token := ""
 	when ODIN_OS == .Linux {
-		token = os.get_env("XDG_ACTIVATION_TOKEN", context.temp_allocator)
+		if raw := posix.getenv("XDG_ACTIVATION_TOKEN"); raw != nil {token = string(raw)}
 	}
 	return instance_acquire_at(inst, sock_path, token)
 }
@@ -164,9 +163,8 @@ instance_release :: proc(inst: ^Single_Instance) {
 @(private)
 instance_socket_path :: proc() -> string {
 	when ODIN_OS == .Linux {
-		if runtime_dir := os.get_env("XDG_RUNTIME_DIR", context.temp_allocator);
-		   runtime_dir != "" {
-			path := fmt.tprintf("%s/spoti.sock", runtime_dir)
+		if raw := posix.getenv("XDG_RUNTIME_DIR"); raw != nil && len(raw) > 0 {
+			path := fmt.tprintf("%s/spoti.sock", string(raw))
 			if _, ok := unix_sockaddr(path); ok {return path}
 		}
 	}
