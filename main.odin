@@ -788,6 +788,9 @@ main :: proc() {
 		}
 		return
 	}
+	instance: Single_Instance
+	if !instance_acquire(&instance) {return}
+	defer instance_release(&instance)
 	context.logger = diagnostic.init(verbose)
 	sdl.SetLogOutputFunction(sdl_log_callback, nil)
 	log.info("application starting")
@@ -831,6 +834,7 @@ main :: proc() {
 	load_icons(&app.state, &app.textures)
 	load_fades(&app.state, &app.textures)
 	WAKE_EVENT = sdl.RegisterEvents(1)
+	if WAKE_EVENT != 0 {instance_set_wake(&instance, wake_app)}
 	app.mpris_active = mpris.start(WAKE_EVENT != 0 ? wake_app : nil)
 	if WAKE_EVENT != 0 {app.library_client.wake = wake_app}
 	oauth.set_prompt_handler(prompt_arrived)
@@ -912,6 +916,21 @@ main :: proc() {
 		app.pending_redraw = frame.resized
 		app.first_frame = false
 		if !app.running {break}
+		if token, raised := instance_take_raise(&instance); raised {
+			when ODIN_OS == .Linux {
+				if len(token) > 0 {
+					// Wayland_RaiseWindow reads XDG_ACTIVATION_TOKEN via SDL_getenv_unsafe
+					// (process environ), not SDL_GetEnvironment().
+					c_token := strings.clone_to_cstring(token, context.temp_allocator)
+					_ = sdl.setenv_unsafe("XDG_ACTIVATION_TOKEN", c_token, true)
+				}
+			}
+			if .MINIMIZED in sdl.GetWindowFlags(app.state.window) {
+				_ = sdl.RestoreWindow(app.state.window)
+			}
+			_ = sdl.RaiseWindow(app.state.window)
+			frame.redraw = true
+		}
 		if app.preview_setup {
 			switch app.preview_step {
 			case 1:
