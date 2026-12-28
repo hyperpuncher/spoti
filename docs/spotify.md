@@ -17,7 +17,7 @@ Spotify enforces short-term rate limits and development-mode quotas shared acros
 
 ## playlist coverage
 
-with saved session approval, Playlists, Albums, and Artists use Pathfinder `libraryV3` for server-side **Recently added** and **Recents** sorting (including Spotify-made playlists such as Release Radar, with folders flattened), falling back automatically to the Web API endpoints if unavailable. saved songs use the Web API (see [Spotify's API access changes](https://developer.spotify.com/blog/2024-11-27-changes-to-the-web-api)).
+with saved session approval, Playlists, Albums, and Artists use Pathfinder `libraryV3` for server-side sorting (including Spotify-made playlists such as Release Radar, with folders flattened), falling back automatically to the Web API endpoints if unavailable. saved songs use the Web API (see [Spotify's API access changes](https://developer.spotify.com/blog/2024-11-27-changes-to-the-web-api)).
 
 pins are local to spoti and do not sync with Spotify's app pins.
 
@@ -35,4 +35,4 @@ this view uses Spotify's internal `queryWhatsNewFeed` route with the saved sessi
 
 Soloist registers as a Spotify Connect device named `spoti`. other Spotify clients can transfer playback to it, and spoti's device picker can transfer playback to and control other signed-in Connect devices.
 
-Soloist defaults to **Very high (320 kbps)** with **Normal (-14 LUFS)** linear-gain loudness normalization. **Lossless (up to 24-bit/44.1 kHz FLAC)** can be enabled in **Playback settings** from the account menu and is saved in `state.json`.
+Soloist defaults to **Very high (320 kbps)** with **Normal (-14 LUFS)** linear-gain loudness normalization. **Lossless (up to 24-bit/44.1 kHz FLAC)** can be enabled in **Playback settings** from the toolbar menu and is saved in `state.json`.

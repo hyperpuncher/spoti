@@ -16,22 +16,18 @@ lightweight native desktop client for [spotify](https://www.spotify.com)
 	</picture>
 </div>
 
-## features
+## highlights
 
-- library browsing, search, and local playlist pins
-- album details, artist discographies, and recent music from followed artists
-- save music and add or remove tracks from playlists
-- live playback queue, seeking, shuffle, and repeat
-- lossless local playback via spotify soloist (auto-downloaded and auto-updated)
-- spotify connect with playback transfer and remote controls
-- cached artwork
-- light and dark themes
+- native binary, no electron or webview
+- renders at your display's refresh rate, with low memory usage and zero cpu while idle
+- lossless local playback (24-bit/44.1 khz) via official spotify soloist, plus spotify connect
+- music-only ui with release radar, song radio, and ai dj
 
 ## built with
 
 - [odin](https://odin-lang.org/)
 - [sdl3](https://www.libsdl.org/)
-- [clay](https://github.com/nicbarker/clay)
+- [clay-odin](https://github.com/hyperpuncher/clay-odin)
 
 ## install
 
@@ -88,4 +84,3 @@ just test
 
 - [development and dependencies](docs/development.md)
 - [spotify setup and limits](docs/spotify.md)
-- [architecture and decisions](docs/architecture.md)
